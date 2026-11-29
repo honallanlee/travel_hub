@@ -5,6 +5,7 @@ import { isExpense } from "@/lib/analytics";
 import { formatMoney, round2, type Ledger } from "@/lib/settlement";
 import type { Participant, Transaction, TripBundle } from "@/lib/types";
 import { useT } from "@/lib/i18n";
+import { itemText } from "@/lib/itemText";
 import { useDisplay } from "./DisplayCurrency";
 import { Avatar, Button, Card, CategoryIcon, cx, dayKey, formatDay, inputCls, Money, SectionTitle, TypePill } from "./ui";
 
@@ -183,7 +184,7 @@ function TxRow({
 }) {
   const [open, setOpen] = useState(false);
   const d = useDisplay();
-  const { t } = useT();
+  const { t, lang } = useT();
   const isDeposit = tx.type === "CASH_DEPOSIT";
   const isPayout = tx.type === "CASH_PAYOUT";
   const isSettle = tx.type === "TRANSFER";
@@ -289,9 +290,12 @@ function TxRow({
               <ul className="mt-1 space-y-0.5">
                 {tx.line_items.map((li, i) => (
                   <li key={i} className="flex justify-between gap-2">
-                    <span className="truncate">
-                      {li.description}
-                      {li.assignees?.length ? ` — ${li.assignees.map((a) => names[a] ?? "?").join(", ")}` : ""}
+                    <span className="min-w-0">
+                      <span className="block truncate">
+                        {itemText(li, lang).name}
+                        {li.assignees?.length ? ` — ${li.assignees.map((a) => names[a] ?? "?").join(", ")}` : ""}
+                      </span>
+                      {itemText(li, lang).original && <span className="block truncate text-[11px] text-ink-3">{itemText(li, lang).original}</span>}
                     </span>
                     <span className="tabular">{formatMoney(li.amount, tx.currency)}</span>
                   </li>

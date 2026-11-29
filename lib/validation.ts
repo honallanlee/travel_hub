@@ -81,8 +81,12 @@ export function lineItems(v: unknown): LineItem[] | null {
   return arr.map((raw, i) => {
     const o = obj(raw);
     const assignees = Array.isArray(o.assignees) ? o.assignees.map((a) => uuid(a, `line_items[${i}].assignees`)) : [];
+    const en = str(o.en, `line_items[${i}].en`, { max: 200, optional: true });
+    const zh = str(o.zh, `line_items[${i}].zh`, { max: 200, optional: true });
     return {
       description: str(o.description, `line_items[${i}].description`, { max: 200, optional: true }) || `Item ${i + 1}`,
+      ...(en ? { en } : {}),
+      ...(zh ? { zh } : {}),
       amount: num(o.amount, `line_items[${i}].amount`, { min: -1e7, max: 1e7 }),
       assignees,
     };

@@ -650,4 +650,5 @@ export const ZH_HANT: Record<string, string> = {
   "Photos & receipts storage": "相片及收據儲存空間",
   "{n} file · room for about {left} more photos": "{n} 個檔案 · 約可再上載 {left} 張相片",
   "{n} files · room for about {left} more photos": "{n} 個檔案 · 約可再上載 {left} 張相片",
+  "Translation isn't configured (GEMINI_API_KEY missing)": "尚未設定翻譯（缺少 GEMINI_API_KEY）",
 };

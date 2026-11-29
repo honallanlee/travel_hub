@@ -74,7 +74,11 @@ export interface Split {
 }
 
 export interface LineItem {
+  /** item name as printed on the receipt (often Japanese) */
   description: string;
+  /** translations, shown according to the viewer's language */
+  en?: string;
+  zh?: string;
   amount: number;
   /** participant ids this item is assigned to (itemised receipt splitting) */
   assignees?: string[];
@@ -178,7 +182,7 @@ export interface OcrResult {
   currency: string;
   total: number;
   category: Category;
-  line_items: { description: string; amount: number }[];
+  line_items: { description: string; en?: string; zh?: string; amount: number }[];
 }
 
 // ---------------------------------------------------------------------------

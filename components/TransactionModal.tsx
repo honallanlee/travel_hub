@@ -5,6 +5,7 @@ import { api, ApiError, compressImage, prepareImage } from "@/lib/client";
 import { computeLedger, currencyDecimals, formatMoney, round2, roundTo, splitByLineItems, splitByWeights, splitEqually, toCents } from "@/lib/settlement";
 import { CATEGORIES, CURRENCIES, type OcrResult, type Split, type Transaction, type TripBundle, type TxType } from "@/lib/types";
 import { todayIn } from "@/lib/dates";
+import { itemText, needsTranslation } from "@/lib/itemText";
 import { useT } from "@/lib/i18n";
 import type { RunMutation } from "./TripApp";
 import { Button, cx, Field, inputBase, inputCls, Modal } from "./ui";
@@ -25,7 +26,7 @@ export type TxPrefill = {
 };
 export type TxModalState = { mode: "new"; type: TxType; scanFile?: File; prefill?: TxPrefill } | { mode: "edit"; tx: Transaction };
 type SplitMode = "equal" | "custom" | "items";
-type ItemDraft = { key: number; description: string; amount: string; assignees: string[] };
+type ItemDraft = { key: number; description: string; en?: string; zh?: string; amount: string; assignees: string[] };
 
 const TYPE_OPTIONS: { type: TxType; label: string; hint: string }[] = [
   { type: "CASH_EXPENSE", label: "Kitty cash", hint: "Treasurer paid from the cash pool (default)" },
@@ -80,6 +81,8 @@ function initialState(state: TxModalState, bundle: TripBundle, timezone?: string
     items: (tx.line_items ?? []).map((li) => ({
       key: ++itemKey,
       description: li.description,
+      en: li.en,
+      zh: li.zh,
       amount: String(li.amount),
       assignees: li.assignees ?? [],
     })),
@@ -191,7 +194,7 @@ export default function TransactionModal({
           if (r.currency === base) setRate("1");
         }
         if (r.line_items.length) {
-          setItems(r.line_items.map((li) => ({ key: ++itemKey, description: li.description, amount: String(li.amount), assignees: [] })));
+          setItems(r.line_items.map((li) => ({ key: ++itemKey, description: li.description, en: li.en, zh: li.zh, amount: String(li.amount), assignees: [] })));
           setMode("items");
         }
         setScanMsg(
@@ -340,8 +343,26 @@ export default function TransactionModal({
       !isTransfer && items.length
         ? items
             .filter((i) => i.description.trim() || Number(i.amount))
-            .map((i) => ({ description: i.description.trim() || "Item", amount: Number(i.amount) || 0, assignees: mode === "items" ? i.assignees : [] }))
+            .map((i) => ({
+              description: i.description.trim() || "Item",
+              ...(i.en ? { en: i.en } : {}),
+              ...(i.zh ? { zh: i.zh } : {}),
+              amount: Number(i.amount) || 0,
+              assignees: mode === "items" ? i.assignees : [],
+            }))
         : null;
+    // Items typed by hand (or scanned before translations existed) get English + 繁中 names.
+    // Best effort: if translation is unavailable, the entry is saved with the original wording.
+    if (lineItems?.some(needsTranslation)) {
+      const todo = lineItems.filter(needsTranslation);
+      try {
+        const r = await api<{ items: { en: string; zh: string }[] }>("/api/translate", "POST", { texts: todo.map((x) => x.description) });
+        todo.forEach((x, i) => {
+          if (r.items[i]?.en) x.en = r.items[i].en;
+          if (r.items[i]?.zh) x.zh = r.items[i].zh;
+        });
+      } catch {}
+    }
     const payload = {
       trip_id: bundle.trip.id,
       type,
@@ -955,7 +976,7 @@ function ItemsEditor({
   currency: string;
   nameOf: Record<string, string>;
 }) {
-  const { t } = useT();
+  const { t, lang } = useT();
   const update = (key: number, patch: Partial<ItemDraft>) => setItems((list) => list.map((i) => (i.key === key ? { ...i, ...patch } : i)));
   const assignAll = () => setItems((list) => list.map((i) => (i.assignees.length ? i : { ...i, assignees: people.map((p) => p.id) })));
   const subtotal = round2(items.reduce((a, i) => a + (Number(i.amount) || 0), 0));
@@ -969,7 +990,7 @@ function ItemsEditor({
               className={cx(inputCls, "flex-1 py-1.5 text-sm")}
               value={it.description}
               placeholder={t("Item")}
-              onChange={(e) => update(it.key, { description: e.target.value })}
+              onChange={(e) => update(it.key, { description: e.target.value, en: undefined, zh: undefined })}
               aria-label={t("Item description")}
             />
             <input
@@ -986,6 +1007,10 @@ function ItemsEditor({
               <X className="h-4 w-4" />
             </button>
           </div>
+          {(() => {
+            const tr = itemText(it, lang);
+            return tr.original ? <p className="mt-1 px-1 text-xs text-ink-2">= {tr.name}</p> : null;
+          })()}
           <div className="mt-2 flex flex-wrap gap-1.5">
             {people.map((p) => {
               const on = it.assignees.includes(p.id);
@@ -998,7 +1023,7 @@ function ItemsEditor({
                     on ? "bg-brand text-white ring-brand" : "bg-surface text-ink-2 ring-line",
                   )}
                   aria-pressed={on}
-                  aria-label={t(on ? "Unassign {item} from {name}" : "Assign {item} to {name}", { item: it.description || t("item"), name: nameOf[p.id] })}
+                  aria-label={t(on ? "Unassign {item} from {name}" : "Assign {item} to {name}", { item: itemText(it, lang).name || t("item"), name: nameOf[p.id] })}
                 >
                   {on ? "✓ " : ""}
                   {p.name}

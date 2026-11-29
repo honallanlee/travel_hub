@@ -141,3 +141,23 @@ describe("splitWithinFamily", () => {
     expect(Object.values(net).every((v) => Math.abs(v) < 0.01)).toBe(true);
   });
 });
+
+import { itemText, needsTranslation } from "@/lib/itemText";
+
+describe("receipt item translations", () => {
+  const li = { description: "牛たん定食", en: "Beef tongue set meal", zh: "牛舌定食" };
+  it("shows the item in the viewer's language with the original underneath", () => {
+    expect(itemText(li, "en")).toEqual({ name: "Beef tongue set meal", original: "牛たん定食" });
+    expect(itemText(li, "zh-Hant")).toEqual({ name: "牛舌定食", original: "牛たん定食" });
+  });
+  it("falls back to the original and hides duplicates", () => {
+    expect(itemText({ description: "ビール" }, "en")).toEqual({ name: "ビール", original: null });
+    expect(itemText({ description: "Coffee", en: "coffee", zh: "咖啡" }, "en")).toEqual({ name: "coffee", original: null });
+  });
+  it("knows which items still need translating", () => {
+    expect(needsTranslation({ description: "ビール" })).toBe(true);
+    expect(needsTranslation(li)).toBe(false);
+    expect(needsTranslation({ description: "Item 3" })).toBe(false);
+    expect(needsTranslation({ description: "  " })).toBe(false);
+  });
+});

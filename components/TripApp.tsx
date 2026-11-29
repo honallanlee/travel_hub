@@ -23,13 +23,14 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/client";
 import { useT } from "@/lib/i18n";
 import { computeLedger } from "@/lib/settlement";
 import type { Transaction, TripBundle, TripGuide, TxType } from "@/lib/types";
 import AnalyticsTab from "./AnalyticsTab";
 import { cacheThisPage } from "./ServiceWorker";
+import InstallHint from "./InstallHint";
 import BalancesTab from "./BalancesTab";
 import { DisplayCurrencyChip, DisplayCurrencyProvider, useDisplay } from "./DisplayCurrency";
 import FeedTab from "./FeedTab";
@@ -60,12 +61,23 @@ type Offline = { savedAt: string } | null;
 const cacheKey = (id: string) => `tms:cache:${id}`;
 const guideCacheKey = (id: string) => `tms:guide:${id}`;
 
-export default function TripApp({ tripId }: { tripId: string }) {
+export default function TripApp({
+  tripId,
+  initialBundle,
+  initialGuide,
+}: {
+  tripId: string;
+  /** sent with the page by the server, so the trip shows without waiting for a second request */
+  initialBundle?: LoadedBundle | null;
+  initialGuide?: TripGuide | null;
+}) {
   const tr = useTreasurer();
   const { t } = useT();
-  const [bundle, setBundle] = useState<LoadedBundle | null>(null);
+  const [bundle, setBundle] = useState<LoadedBundle | null>(initialBundle ?? null);
   const [offline, setOffline] = useState<Offline>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
+  /** showing the saved copy while the latest version loads (editing waits until it arrives) */
+  const [refreshing, setRefreshing] = useState(false);
   const [tab, setTab] = useState<Tab>("feed");
   const [toast, setToast] = useState<string | null>(null);
   const [showUnlock, setShowUnlock] = useState(false);
@@ -73,7 +85,8 @@ export default function TripApp({ tripId }: { tripId: string }) {
   const [showMenu, setShowMenu] = useState(false);
   const [fabOpen, setFabOpen] = useState(false);
   const [txModal, setTxModal] = useState<TxModalState | null>(null);
-  const [guide, setGuide] = useState<TripGuide | null>(null);
+  const [guide, setGuide] = useState<TripGuide | null>(initialGuide ?? null);
+  const skipFirstGuideLoad = useRef(initialGuide !== undefined);
 
   // Trip guide (itinerary). Re-fetched when Treasurer Mode changes, since booking references
   // are only included for the Treasurer. Kept on the device for offline use.
@@ -93,8 +106,16 @@ export default function TripApp({ tripId }: { tripId: string }) {
     }
   }, [tripId]);
   useEffect(() => {
+    if (skipFirstGuideLoad.current) {
+      // Already sent with the page; keep the offline copy up to date. Reload when Treasurer Mode changes.
+      skipFirstGuideLoad.current = false;
+      try {
+        if (initialGuide) localStorage.setItem(guideCacheKey(tripId), JSON.stringify(initialGuide));
+      } catch {}
+      return;
+    }
     loadGuide();
-  }, [loadGuide, tr.unlocked]);
+  }, [loadGuide, tr.unlocked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const visibleTabs = TABS.filter((x) => x.id !== "guide" || guide);
 
@@ -126,7 +147,23 @@ export default function TripApp({ tripId }: { tripId: string }) {
   }, [tripId]);
 
   useEffect(() => {
-    reload();
+    if (initialBundle) {
+      // Already sent with the page: just keep the offline copy up to date.
+      try {
+        localStorage.setItem(cacheKey(tripId), JSON.stringify({ savedAt: new Date().toISOString(), bundle: initialBundle }));
+      } catch {}
+      cacheThisPage();
+    } else {
+      // Show the copy saved on this phone straight away (read-only) while the latest loads.
+      try {
+        const cached = JSON.parse(localStorage.getItem(cacheKey(tripId)) ?? "null") as { savedAt: string; bundle: LoadedBundle } | null;
+        if (cached?.bundle) {
+          setBundle({ ...cached.bundle, photos: cached.bundle.photos ?? [] });
+          setRefreshing(true);
+        }
+      } catch {}
+      reload().finally(() => setRefreshing(false));
+    }
     try {
       const saved = localStorage.getItem("tms:tab") as Tab | null;
       if (saved && TABS.some((x) => x.id === saved)) setTab(saved);
@@ -160,7 +197,7 @@ export default function TripApp({ tripId }: { tripId: string }) {
   );
 
   const ledger = useMemo(() => (bundle ? computeLedger(bundle) : null), [bundle]);
-  const canEdit = tr.unlocked && !offline;
+  const canEdit = tr.unlocked && !offline && !refreshing;
 
   const openNew = (type: TxType, scanFile?: File, prefill?: TxPrefill) => {
     setFabOpen(false);
@@ -198,7 +235,9 @@ export default function TripApp({ tripId }: { tripId: string }) {
               <ArrowLeft className="h-5 w-5" />
             </Link>
             <div className="min-w-0 flex-1">
-              <h1 className="truncate text-base font-bold leading-tight">{bundle.trip.name}</h1>
+              <h1 className="line-clamp-2 break-words text-[15px] font-bold leading-snug" title={bundle.trip.name}>
+                {bundle.trip.name}
+              </h1>
               <div className="flex items-center gap-1.5 text-xs text-ink-3">
                 <DisplayCurrencyChip />
                 <span>{t("{n} travellers", { n: bundle.participants.length })}</span>
@@ -207,7 +246,7 @@ export default function TripApp({ tripId }: { tripId: string }) {
             <button
               onClick={() => (tr.unlocked ? tr.lock().then(() => setToast(t("Treasurer Mode locked"))) : setShowUnlock(true))}
               className={cx(
-                "flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ring-1",
+                "flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold ring-1",
                 tr.unlocked ? "bg-teal-50 text-brand ring-teal-200" : "bg-surface text-ink-2 ring-line",
               )}
               aria-label={tr.unlocked ? t("Lock Treasurer Mode") : t("Unlock Treasurer Mode")}
@@ -240,6 +279,7 @@ export default function TripApp({ tripId }: { tripId: string }) {
           </div>
         )}
         <ConversionNote />
+        <InstallHint />
 
         <main className="px-3 pt-4">
           {tab === "feed" && (

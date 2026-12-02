@@ -40,7 +40,7 @@ import { useT } from "@/lib/i18n";
 import type { GuideDay, GuideItem, GuideItemKind, GuideLink, GuideStay, GuideWeather, TripGuide } from "@/lib/types";
 import { weatherCategory, weatherForDay, type DayWeather, type LiveDay, type LiveWeather } from "@/lib/weather";
 import { todayIn } from "@/lib/dates";
-import { telE164 } from "@/lib/phone";
+import { countryCodeForTimezone, telE164 } from "@/lib/phone";
 import LinkCheck from "./LinkCheck";
 import FindPins from "./FindPins";
 import TripMap from "./TripMap";
@@ -62,7 +62,9 @@ const KIND: Record<GuideItemKind, { icon: LucideIcon; cls: string }> = {
 
 const yen = (n: number) => `¥${n.toLocaleString("en-US")}`;
 const mapsUrl = (q: string) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
-const telUrl = (p: string) => `tel:${telE164(p)}`;
+/** Trip's country calling code, from the guide's time zone (set once when the guide loads). */
+let tripCountryCode = "81";
+const telUrl = (p: string) => `tel:${telE164(p, tripCountryCode)}`;
 const deg = (n: number | null) => (n === null ? "–" : `${n}°`);
 
 /** Today's date (YYYY-MM-DD) in the trip's time zone. */
@@ -141,6 +143,7 @@ export default function GuideTab({
   onSave: (next: TripGuide) => Promise<boolean>;
 }) {
   const { t, locale } = useT();
+  tripCountryCode = countryCodeForTimezone(guide.timezone);
   const today = todayIn(guide.timezone);
   const todayDay = guide.days.find((d) => d.date === today)?.day;
   const [section, setSection] = useState<Section>("days");

@@ -73,3 +73,48 @@ describe("geocoding", () => {
     expect(decodeURIComponent(calls[0])).toContain("宮城県仙台市青葉区中央1-1-1");
   });
 });
+
+import { locate, UK_POSTCODE, US_ADDRESS } from "@/lib/geocode";
+import { countryCodeForTimezone, telE164 } from "@/lib/phone";
+
+describe("US and UK places", () => {
+  const fake = (routes: Record<string, unknown>) => {
+    const calls: string[] = [];
+    const f = (async (url: string) => {
+      calls.push(url);
+      const hit = Object.entries(routes).find(([k]) => url.includes(k));
+      return new Response(JSON.stringify(hit ? hit[1] : []), { status: hit ? 200 : 404 });
+    }) as unknown as typeof fetch;
+    return { f, calls };
+  };
+
+  it("uses the US Census geocoder for US street addresses", async () => {
+    const { f, calls } = fake({ "geocoding.geo.census.gov": { result: { addressMatches: [{ coordinates: { x: -73.9857, y: 40.7484 } }] } } });
+    expect(await locate({ address: "350 5th Ave, New York, NY 10118" }, f)).toEqual({ lat: 40.7484, lon: -73.9857 });
+    expect(calls[0]).toContain("geocoding.geo.census.gov");
+  });
+
+  it("falls back to the UK postcode when OpenStreetMap can't find the address", async () => {
+    const { f, calls } = fake({
+      "nominatim.openstreetmap.org": [],
+      "api.postcodes.io/postcodes/SW1A2AA": { result: { latitude: 51.5034, longitude: -0.1276 } },
+    });
+    expect(await locate({ address: "10 Downing Street, London SW1A 2AA" }, f)).toEqual({ lat: 51.5034, lon: -0.1276 });
+    expect(calls.some((u) => u.includes("nominatim") && !u.includes("countrycodes=jp"))).toBe(true);
+  }, 10_000);
+
+  it("recognises addresses", () => {
+    expect(UK_POSTCODE.test("221B Baker St, London NW1 6XE")).toBe(true);
+    expect(US_ADDRESS.test("1 Infinite Loop, Cupertino, CA 95014")).toBe(true);
+    expect(US_ADDRESS.test("宮城県仙台市青葉区中央3-4-10")).toBe(false);
+  });
+
+  it("dials local numbers with the trip's country code", () => {
+    expect(telE164("020 7946 0000", countryCodeForTimezone("Europe/London"))).toBe("+442079460000");
+    expect(telE164("(212) 555-0100", countryCodeForTimezone("America/New_York"))).toBe("+12125550100");
+    expect(telE164("1-212-555-0100", "1")).toBe("+12125550100");
+    expect(telE164("2345 6789", countryCodeForTimezone("Asia/Hong_Kong"))).toBe("+85223456789");
+    expect(telE164("022-212-1129", countryCodeForTimezone("Asia/Tokyo"))).toBe("+81222121129");
+    expect(telE164("022-212-1129")).toBe("+81222121129");
+  });
+});

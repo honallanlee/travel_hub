@@ -5,7 +5,9 @@ import type { GuideItem, GuideStay, TripGuide } from "./types";
 /**
  * Finds map pins for guide places from their address or map-search text.
  *  - Japanese addresses → GSI (Japan's Geospatial Information Authority), free and very accurate.
- *  - Place names → OpenStreetMap Nominatim (max 1 request per second, per its usage policy).
+ *  - US street addresses → US Census Bureau geocoder (free, no key, house-number accurate).
+ *  - UK addresses → OpenStreetMap first, then the postcode via postcodes.io (Royal Mail/ONS data).
+ *  - Everything else, and place names → OpenStreetMap Nominatim (max 1 request per second).
  * Nothing about the trip or its travellers is sent, only the place text.
  */
 const UA = "TravelHub/1.0 (group trip planner; +https://trip.allanlee.uk)";
@@ -34,6 +36,34 @@ export async function gsi(q: string, f: Fetch = fetch): Promise<LatLon | null> {
   return c ? { lat: Number(c[1]), lon: Number(c[0]) } : null;
 }
 
+/** UK postcode inside an address, e.g. "SW1A 1AA" or "EH1 2NG". */
+export const UK_POSTCODE = /\b([A-Z]{1,2}\d[A-Z\d]?)\s*(\d[A-Z]{2})\b/i;
+/** US address: "…, NY 10001", "…, CA 94103-1234" or mentions the USA. */
+export const US_ADDRESS = /\b[A-Z]{2}\s+\d{5}(?:-\d{4})?\b|\b(USA|United States)\b/;
+
+export async function ukPostcode(address: string, f: Fetch = fetch): Promise<LatLon | null> {
+  const m = UK_POSTCODE.exec(address);
+  if (!m) return null;
+  const r = await f(`https://api.postcodes.io/postcodes/${encodeURIComponent(`${m[1]}${m[2]}`.toUpperCase())}`, {
+    headers: { "User-Agent": UA },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!r.ok) return null;
+  const d = (await r.json()) as { result?: { latitude?: number; longitude?: number } };
+  return d.result?.latitude != null ? { lat: Number(d.result.latitude), lon: Number(d.result.longitude) } : null;
+}
+
+export async function usCensus(address: string, f: Fetch = fetch): Promise<LatLon | null> {
+  const r = await f(
+    `https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?benchmark=Public_AR_Current&format=json&address=${encodeURIComponent(address)}`,
+    { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(10000) },
+  );
+  if (!r.ok) return null;
+  const d = (await r.json()) as { result?: { addressMatches?: { coordinates?: { x: number; y: number } }[] } };
+  const c = d.result?.addressMatches?.[0]?.coordinates;
+  return c ? { lat: Number(c.y), lon: Number(c.x) } : null;
+}
+
 let lastNominatim = 0;
 export async function nominatim(q: string, f: Fetch = fetch, japan = JA.test(q)): Promise<LatLon | null> {
   const wait = lastNominatim + 1100 - Date.now();
@@ -49,10 +79,13 @@ export async function nominatim(q: string, f: Fetch = fetch, japan = JA.test(q))
 /** Best pin for one place, trying the most reliable source first. */
 export async function locate(p: { address?: string; map?: string }, f: Fetch = fetch): Promise<LatLon | null> {
   const tries: (() => Promise<LatLon | null>)[] = [];
-  const addr = p.address ? cleanAddress(p.address) : "";
+  const addr = p.address ? (JA.test(p.address) ? cleanAddress(p.address) : p.address.trim()) : "";
   if (addr && JA.test(addr)) tries.push(() => gsi(addr, f));
+  if (addr && US_ADDRESS.test(addr)) tries.push(() => usCensus(addr, f));
   if (p.map) tries.push(() => nominatim(p.map!, f));
   if (addr) tries.push(() => nominatim(addr, f));
+  // UK: the postcode alone pins the street (within ~100 m) when the full address isn't found.
+  if (addr && UK_POSTCODE.test(addr) && !JA.test(addr)) tries.push(() => ukPostcode(addr, f));
   if (p.map && JA.test(p.map) && !addr) tries.push(() => gsi(p.map!, f));
   for (const t of tries) {
     try {

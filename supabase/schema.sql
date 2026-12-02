@@ -157,6 +157,10 @@ CREATE INDEX IF NOT EXISTS prepaid_items_trip_idx ON prepaid_items(trip_id);
 CREATE INDEX IF NOT EXISTS transactions_receipt_idx ON transactions(receipt_url) WHERE receipt_url IS NOT NULL;
 CREATE INDEX IF NOT EXISTS trip_guide_versions_trip_idx ON trip_guide_versions(trip_id, saved_at DESC);
 
+-- Small rates (e.g. 1 VND = 0.000039 USD) need more than 6 decimals.
+ALTER TABLE transactions ALTER COLUMN exchange_rate_to_base TYPE NUMERIC(20, 10);
+ALTER TABLE prepaid_items ALTER COLUMN exchange_rate_to_base TYPE NUMERIC(20, 10);
+
 -- Private (locked) trips: passcode stored only as a scrypt hash; lock_version signs devices out
 -- when the passcode changes. Passkeys (WebAuthn) store only the public key.
 ALTER TABLE trips ADD COLUMN IF NOT EXISTS locked BOOLEAN NOT NULL DEFAULT false;

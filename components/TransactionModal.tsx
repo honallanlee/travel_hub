@@ -1,5 +1,5 @@
 "use client";
-import { AlertTriangle, Camera, ImageUp, Loader2, Plus, Receipt, Sparkles, Trash2, X } from "lucide-react";
+import { AlertTriangle, Camera, ImageUp, Loader2, Plus, Receipt, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, compressImage, prepareImage } from "@/lib/client";
 import { computeLedger, currencyDecimals, formatMoney, round2, roundTo, splitByLineItems, splitByWeights, splitEqually, toCents } from "@/lib/settlement";
@@ -115,6 +115,7 @@ export default function TransactionModal({
   const [amount, setAmount] = useState(init.amount);
   const [currency, setCurrency] = useState(init.currency);
   const [rate, setRate] = useState(init.rate);
+  const [rateMsg, setRateMsg] = useState<string | null>(null);
   const [paidBy, setPaidBy] = useState(init.paidBy);
   const [date, setDate] = useState(init.date);
   const [mode, setMode] = useState<SplitMode>(init.mode);
@@ -609,6 +610,7 @@ export default function TransactionModal({
               value={currency}
               onChange={(e) => {
                 setCurrency(e.target.value);
+                setRateMsg(null);
                 if (e.target.value === base) setRate("1");
               }}
             >
@@ -622,9 +624,35 @@ export default function TransactionModal({
         {foreign && (
           <Field
             label={t("Exchange rate: 1 {from} = ? {to}", { from: currency, to: base })}
-            hint={amountBase > 0 ? `${formatMoney(amountLocal, currency)} = ${formatMoney(amountBase, base)}` : t("Use the rate you actually got for cash.")}
+            hint={
+              <>
+                {amountBase > 0 ? `${formatMoney(amountLocal, currency)} = ${formatMoney(amountBase, base)}` : t("Use the rate you actually got for cash.")}
+                {rateMsg && <span className="block">{rateMsg}</span>}
+              </>
+            }
           >
-            <input type="number" inputMode="decimal" step="0.000001" min="0" className={inputCls} value={rate} onChange={(e) => setRate(e.target.value)} />
+            <div className="flex gap-1">
+              <input type="number" inputMode="decimal" step="any" min="0" className={cx(inputBase, "w-full min-w-0")} value={rate} onChange={(e) => setRate(e.target.value)} />
+              <button
+                type="button"
+                onClick={async () => {
+                  setRateMsg(t("Fetching…"));
+                  try {
+                    const r = await api<{ date: string; rates: Record<string, number> }>(`/api/rates?base=${currency}`);
+                    const x = r.rates[base];
+                    if (!x) throw new Error();
+                    setRate(String(Number(x.toPrecision(6))));
+                    setRateMsg(t("Rate on {date}", { date: r.date }));
+                  } catch {
+                    setRateMsg(t("Exchange rates are unavailable right now — enter a rate manually"));
+                  }
+                }}
+                className="flex items-center gap-1 rounded-xl px-2.5 text-xs font-semibold text-ink-2 ring-1 ring-line"
+                title={t("Use today's rate")}
+              >
+                <RefreshCw className="h-4 w-4" /> {t("Today")}
+              </button>
+            </div>
           </Field>
         )}
 

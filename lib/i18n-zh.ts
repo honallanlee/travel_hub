@@ -749,4 +749,9 @@ export const ZH_HANT: Record<string, string> = {
   "Nothing to change": "沒有需要更改的內容",
   "Unknown action": "未知操作",
   "Missing passkey id": "缺少通行密鑰編號",
+  // Planner setting / rates
+  Today: "今日",
+  Tabs: "分頁",
+  "Show budget Planner": "顯示預算分頁",
+  "Adds the Planner tab for setting and tracking budgets. Saved on this device.": "加入「預算」分頁，用於設定及追蹤預算。設定只儲存在此裝置。",
 };

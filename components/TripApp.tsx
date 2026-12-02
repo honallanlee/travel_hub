@@ -61,6 +61,7 @@ type Offline = { savedAt: string } | null;
 
 const cacheKey = (id: string) => `tms:cache:${id}`;
 const guideCacheKey = (id: string) => `tms:guide:${id}`;
+const PLANNER_KEY = "tms:showPlanner";
 
 export default function TripApp({
   tripId,
@@ -119,7 +120,31 @@ export default function TripApp({
     loadGuide();
   }, [loadGuide, tr.unlocked]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const visibleTabs = TABS.filter((x) => x.id !== "guide" || guide);
+  // The budget Planner is hidden unless turned on in the menu (saved on this device).
+  const [showPlanner, setShowPlanner] = useState(false);
+  useEffect(() => {
+    try {
+      setShowPlanner(localStorage.getItem(PLANNER_KEY) === "1");
+    } catch {}
+  }, []);
+  const togglePlanner = (on: boolean) => {
+    setShowPlanner(on);
+    try {
+      localStorage.setItem(PLANNER_KEY, on ? "1" : "0");
+    } catch {}
+    if (!on && tab === "planner") setTab("feed");
+  };
+  useEffect(() => {
+    if (tab === "planner" && !showPlanner) {
+      try {
+        if (localStorage.getItem(PLANNER_KEY) !== "1") setTab("feed");
+      } catch {
+        setTab("feed");
+      }
+    }
+  }, [tab, showPlanner]);
+
+  const visibleTabs = TABS.filter((x) => (x.id !== "guide" || guide) && (x.id !== "planner" || showPlanner));
 
   /**
    * Loads the trip and keeps a copy on this device. If the server or database is
@@ -318,7 +343,7 @@ export default function TripApp({
           {tab === "analytics" && (
             <AnalyticsTab bundle={bundle} unlocked={canEdit} run={run} onRecordPayment={(prefill) => openNew("CASH_EXPENSE", undefined, prefill)} />
           )}
-          {tab === "planner" && <PlannerTab bundle={bundle} unlocked={canEdit} run={run} />}
+          {tab === "planner" && showPlanner && <PlannerTab bundle={bundle} unlocked={canEdit} run={run} />}
           {tab === "guide" && guide && (
             <GuideTab
               tripId={tripId}
@@ -401,6 +426,8 @@ export default function TripApp({
             guide={guide}
             unlocked={canEdit}
             treasurer={tr.unlocked}
+            showPlanner={showPlanner}
+            onTogglePlanner={togglePlanner}
             onClose={() => setShowMenu(false)}
             onManage={() => {
               setShowMenu(false);

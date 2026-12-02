@@ -1,5 +1,5 @@
 "use client";
-import { ArrowLeftRight, Download, FileSpreadsheet, Languages, Sheet, Users } from "lucide-react";
+import { ArrowLeftRight, Download, FileSpreadsheet, Languages, Sheet, Target, Users } from "lucide-react";
 import { useState } from "react";
 import { backupFilename, bundleToBackup } from "@/lib/backup";
 import { downloadFile } from "@/lib/client";
@@ -16,6 +16,8 @@ export default function TripMenu({
   guide,
   unlocked,
   treasurer = false,
+  showPlanner = false,
+  onTogglePlanner,
   onClose,
   onManage,
   onToast,
@@ -24,6 +26,8 @@ export default function TripMenu({
   guide?: TripGuide | null;
   unlocked: boolean;
   treasurer?: boolean;
+  showPlanner?: boolean;
+  onTogglePlanner?: (on: boolean) => void;
   onClose: () => void;
   onManage: () => void;
   onToast: (msg: string) => void;
@@ -90,6 +94,20 @@ export default function TripMenu({
         </span>
         <span className="text-ink-3">{d.code}</span>
       </Button>
+
+      {onTogglePlanner && (
+        <>
+          <SectionTitle>{t("Tabs")}</SectionTitle>
+          <label className="flex items-center gap-3 rounded-xl bg-surface px-3 py-2.5 ring-1 ring-line">
+            <Target className="h-4 w-4 shrink-0 text-ink-2" />
+            <span className="flex-1">
+              <span className="block text-sm font-semibold">{t("Show budget Planner")}</span>
+              <span className="block text-xs text-ink-3">{t("Adds the Planner tab for setting and tracking budgets. Saved on this device.")}</span>
+            </span>
+            <input type="checkbox" role="switch" className="h-5 w-5 accent-teal-700" checked={showPlanner} onChange={(e) => onTogglePlanner(e.target.checked)} />
+          </label>
+        </>
+      )}
 
       <SectionTitle>{t("Backup & export")}</SectionTitle>
       <p className="mb-2 px-1 text-xs text-ink-3">{t("Save a copy to this phone. The backup file can restore the whole trip if anything goes wrong.")}</p>

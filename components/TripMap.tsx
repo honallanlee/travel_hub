@@ -1,10 +1,11 @@
 "use client";
 import "leaflet/dist/leaflet.css";
+import "leaflet.markercluster/dist/MarkerCluster.css";
 import type * as Leaflet from "leaflet";
-import { LocateFixed } from "lucide-react";
+import { LocateFixed, Maximize2, Minimize2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
-import { directionsUrl, mapsSearchUrl, type MapStop } from "@/lib/mapPoints";
+import { arc, boundsStops, directionsUrl, mapsSearchUrl, type MapStop } from "@/lib/mapPoints";
 import { cx } from "./ui";
 
 export interface MapRoute {
@@ -12,64 +13,122 @@ export interface MapRoute {
   stops: MapStop[];
 }
 
+type LeafletWithCluster = typeof Leaflet & {
+  markerClusterGroup: (opts?: Record<string, unknown>) => Leaflet.FeatureGroup;
+};
+
 /**
- * Interactive map (Leaflet + OpenStreetMap tiles, no API key). Numbered pins in visiting
- * order joined by a line per route, hotels as a bed pin, and an optional "where am I" dot.
- * Tiles seen once are kept by the service worker, so maps keep working with weak signal.
+ * Interactive map (Leaflet + OpenStreetMap tiles, no API key).
+ *  - Numbered stops in visiting order; pins that overlap are grouped and fan out when tapped.
+ *  - Hotels (🛏) sit on their own layer above the stops, nudged up-right so nothing hides them.
+ *  - Flights are curved lines between airport pins (✈). Ground legs get no line: a straight
+ *    chord across sea or mountains would be misleading. The numbers give the order.
+ *  - Far ends of long flights are drawn but don't zoom the map out to a whole continent.
+ *  - "Me" shows your position. Tiles seen once are kept by the service worker for offline use.
  */
-export default function TripMap({ routes, height = 260, className }: { routes: MapRoute[]; height?: number; className?: string }) {
+export default function TripMap({
+  routes,
+  height = 300,
+  expandable = true,
+  className,
+}: {
+  routes: MapRoute[];
+  height?: number;
+  expandable?: boolean;
+  className?: string;
+}) {
   const { t } = useT();
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<Leaflet.Map | null>(null);
-  const L = useRef<typeof Leaflet | null>(null);
-  const layer = useRef<Leaflet.LayerGroup | null>(null);
-  const me = useRef<Leaflet.LayerGroup | null>(null);
+  const L = useRef<LeafletWithCluster | null>(null);
+  const layers = useRef<{ lines: Leaflet.LayerGroup; stops: Leaflet.FeatureGroup; hotels: Leaflet.LayerGroup; me: Leaflet.LayerGroup } | null>(null);
   const [locating, setLocating] = useState(false);
   const [locErr, setLocErr] = useState<string | null>(null);
+  const [big, setBig] = useState(false);
 
   // Create the map once.
   useEffect(() => {
     let cancelled = false;
-    import("leaflet").then((mod) => {
+    let ro: ResizeObserver | null = null;
+    (async () => {
+      const mod = await import("leaflet");
+      const lf = (mod.default ?? mod) as LeafletWithCluster;
+      // The cluster plugin attaches itself to the global L.
+      (window as unknown as { L: typeof Leaflet }).L = lf;
+      await import("leaflet.markercluster");
       if (cancelled || !el.current || map.current) return;
-      const lf = (mod.default ?? mod) as typeof Leaflet;
       L.current = lf;
-      const m = lf.map(el.current, { zoomControl: true, attributionControl: true, scrollWheelZoom: false, tap: true } as Leaflet.MapOptions);
+      const m = lf.map(el.current, { zoomControl: false, attributionControl: true, scrollWheelZoom: false });
+      lf.control.zoom({ position: "bottomleft" }).addTo(m);
       lf.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
         maxZoom: 19,
         crossOrigin: true, // so the service worker can keep tiles for offline use
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>',
       }).addTo(m);
-      layer.current = lf.layerGroup().addTo(m);
-      me.current = lf.layerGroup().addTo(m);
+      layers.current = {
+        lines: lf.layerGroup().addTo(m),
+        stops: lf
+          .markerClusterGroup({
+            maxClusterRadius: 30, // only group pins that would actually cover each other
+            spiderfyOnMaxZoom: true,
+            showCoverageOnHover: false,
+            zoomToBoundsOnClick: true,
+            iconCreateFunction: (c: { getChildCount: () => number; getAllChildMarkers: () => { options: { color?: string } }[] }) => {
+              const color = c.getAllChildMarkers()[0]?.options.color ?? "#334155";
+              return lf.divIcon({
+                className: "",
+                html: `<span style="display:grid;place-items:center;width:32px;height:32px;border-radius:9999px;background:#fff;color:${color};border:3px solid ${color};font:700 12px system-ui;box-shadow:0 1px 4px rgba(0,0,0,.35)">+${c.getChildCount()}</span>`,
+                iconSize: [32, 32],
+                iconAnchor: [16, 16],
+              });
+            },
+          })
+          .addTo(m),
+        hotels: lf.layerGroup().addTo(m),
+        me: lf.layerGroup().addTo(m),
+      };
       map.current = m;
       draw();
-    });
+      // The map is often created while its card is still opening; re-measure so tiles fill it.
+      ro = new ResizeObserver(() => m.invalidateSize());
+      ro.observe(el.current);
+      setTimeout(() => m.invalidateSize(), 250);
+    })();
     return () => {
       cancelled = true;
+      ro?.disconnect();
       map.current?.remove();
       map.current = null;
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Redraw when the stops change (another day, edits).
   useEffect(() => {
     draw();
   }, [routes]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    setTimeout(() => {
+      m.invalidateSize();
+      fit();
+    }, 50);
+  }, [big]); // eslint-disable-line react-hooks/exhaustive-deps
+
   function popup(s: MapStop, prev?: MapStop) {
     const box = document.createElement("div");
-    box.style.minWidth = "160px";
-    const title = document.createElement("p");
-    title.style.cssText = "margin:0;font-weight:600;font-size:13px";
-    title.textContent = s.title;
-    box.appendChild(title);
-    if (s.time) {
-      const time = document.createElement("p");
-      time.style.cssText = "margin:2px 0 0;font-size:11px;color:#6b7280";
-      time.textContent = s.time;
-      box.appendChild(time);
-    }
+    box.style.minWidth = "170px";
+    const line = (text: string, css: string) => {
+      const p = document.createElement("p");
+      p.style.cssText = css;
+      p.textContent = text;
+      box.appendChild(p);
+    };
+    const prefix = s.role === "hotel" ? "🛏 " : s.role === "start" ? `🛏 ${t("Start")}: ` : s.role.startsWith("flight") ? "✈ " : `${s.n}. `;
+    line(prefix + s.title, "margin:0;font-weight:600;font-size:13px");
+    if (s.note && s.note !== s.title) line(s.note, "margin:2px 0 0;font-size:11px;color:#6b7280");
+    if (s.time) line(s.time, "margin:2px 0 0;font-size:11px;color:#6b7280");
+    if (s.address) line(s.address, "margin:2px 0 0;font-size:11px;color:#374151");
     const links = document.createElement("p");
     links.style.cssText = "margin:6px 0 0;font-size:12px;display:flex;gap:10px;flex-wrap:wrap";
     const a = (href: string, text: string) => {
@@ -87,34 +146,70 @@ export default function TripMap({ routes, height = 260, className }: { routes: M
     return box;
   }
 
+  const pinHtml = (bg: string, fg: string, border: string, label: string, size = 26) =>
+    `<span style="display:grid;place-items:center;width:${size}px;height:${size}px;border-radius:9999px;background:${bg};color:${fg};border:2px solid ${border};font:600 12px system-ui;box-shadow:0 1px 3px rgba(0,0,0,.35)">${label}</span>`;
+
+  function fit() {
+    const lf = L.current;
+    const m = map.current;
+    if (!lf || !m) return;
+    const pts = routes.flatMap((r) => boundsStops(r.stops)).map((s) => [s.lat, s.lon] as [number, number]);
+    // Room for the zoom buttons (bottom-left) and "Me" / size buttons (top-right).
+    const pad = { paddingTopLeft: [36, 56] as [number, number], paddingBottomRight: [48, 44] as [number, number] };
+    if (pts.length === 1) m.setView(pts[0], 14);
+    else if (pts.length > 1) m.fitBounds(lf.latLngBounds(pts), { ...pad, maxZoom: 15 });
+    else m.setView([20, 0], 2);
+  }
+
   function draw() {
     const lf = L.current;
     const m = map.current;
-    const g = layer.current;
+    const g = layers.current;
     if (!lf || !m || !g) return;
-    g.clearLayers();
-    const all: Leaflet.LatLngExpression[] = [];
+    g.lines.clearLayers();
+    g.stops.clearLayers();
+    g.hotels.clearLayers();
+    const multi = routes.length > 1;
     for (const r of routes) {
-      const pts = r.stops.map((s) => [s.lat, s.lon] as [number, number]);
-      if (pts.length > 1) lf.polyline(pts, { color: r.color, weight: 3, opacity: 0.7, dashArray: "6 6" }).addTo(g);
+      let prevStop: MapStop | undefined;
       r.stops.forEach((s, i) => {
-        const label = s.hotel ? "🛏" : routes.length > 1 ? `${s.day}` : `${s.n}`;
+        const next = r.stops[i + 1];
+        if (s.role === "flight-from" && next?.role === "flight-to") {
+          lf.polyline(arc(s, next), { color: "#475569", weight: 2, opacity: 0.8, dashArray: "4 6" }).addTo(g.lines);
+        }
+        if (s.role === "hotel" || s.role === "start") {
+          // Bed badge anchored at its bottom-left corner, so it sits up-right of the exact spot
+          // (marked by a small dot) and never hides a stop there, nor is hidden by it.
+          lf.circleMarker([s.lat, s.lon], { radius: 3, color: r.color, weight: 1, fillColor: r.color, fillOpacity: 1 }).addTo(g.hotels);
+          const icon = lf.divIcon({
+            className: "",
+            html: pinHtml("#fff", r.color, r.color, s.role === "start" ? "🛏" : "🛏", 26).replace("border-radius:9999px", "border-radius:8px 8px 8px 2px"),
+            iconSize: [26, 26],
+            iconAnchor: [-6, 34], // well up-right of the spot, clear of a stop or "+N" bubble there
+            popupAnchor: [19, -32],
+          });
+          lf.marker([s.lat, s.lon], { icon, title: s.title, zIndexOffset: 1000, opacity: s.role === "start" ? 0.75 : 1 })
+            .bindPopup(() => popup(s))
+            .addTo(g.hotels);
+          return;
+        }
+        const flight = s.role.startsWith("flight");
+        const label = flight ? "✈" : multi ? `${s.day}` : `${s.n}`;
         const icon = lf.divIcon({
           className: "",
-          html: `<span style="display:grid;place-items:center;width:26px;height:26px;border-radius:9999px;background:${s.hotel ? "#fff" : r.color};color:${s.hotel ? r.color : "#fff"};border:2px solid ${r.color};font:600 12px system-ui;box-shadow:0 1px 3px rgba(0,0,0,.35)">${label}</span>`,
+          html: flight ? pinHtml("#fff", "#475569", "#475569", label) : pinHtml(r.color, "#fff", "#fff", label),
           iconSize: [26, 26],
           iconAnchor: [13, 13],
           popupAnchor: [0, -12],
         });
-        lf.marker([s.lat, s.lon], { icon, title: s.title, zIndexOffset: s.hotel ? 0 : 100 })
-          .bindPopup(() => popup(s, i > 0 ? r.stops[i - 1] : undefined))
-          .addTo(g);
-        all.push([s.lat, s.lon]);
+        const prev = prevStop;
+        const mk = lf.marker([s.lat, s.lon], { icon, title: s.title, color: r.color } as Leaflet.MarkerOptions & { color: string });
+        mk.bindPopup(() => popup(s, prev));
+        mk.addTo(g.stops);
+        if (!flight) prevStop = s;
       });
     }
-    if (all.length === 1) m.setView(all[0], 14);
-    else if (all.length > 1) m.fitBounds(lf.latLngBounds(all), { padding: [28, 28], maxZoom: 15 });
-    else m.setView([36.2, 138.25], 5); // Japan
+    fit();
   }
 
   const locate = () => {
@@ -126,13 +221,13 @@ export default function TripMap({ routes, height = 260, className }: { routes: M
         setLocating(false);
         const lf = L.current;
         const m = map.current;
-        if (!lf || !m || !me.current) return;
+        if (!lf || !m || !layers.current) return;
         const here: [number, number] = [pos.coords.latitude, pos.coords.longitude];
-        me.current.clearLayers();
-        lf.circle(here, { radius: Math.min(pos.coords.accuracy, 500), color: "#2563eb", weight: 1, fillOpacity: 0.12 }).addTo(me.current);
+        layers.current.me.clearLayers();
+        lf.circle(here, { radius: Math.min(pos.coords.accuracy, 500), color: "#2563eb", weight: 1, fillOpacity: 0.12 }).addTo(layers.current.me);
         lf.circleMarker(here, { radius: 7, color: "#fff", weight: 2, fillColor: "#2563eb", fillOpacity: 1 })
           .bindPopup(t("You are here"))
-          .addTo(me.current);
+          .addTo(layers.current.me);
         m.setView(here, Math.max(m.getZoom(), 15));
       },
       () => {
@@ -145,16 +240,48 @@ export default function TripMap({ routes, height = 260, className }: { routes: M
 
   return (
     <div className={cx("relative overflow-hidden rounded-2xl ring-1 ring-line", className)}>
-      <div ref={el} style={{ height }} className="z-0 w-full bg-stone-100" aria-label={t("Map")} role="region" />
-      <button
-        onClick={locate}
-        disabled={locating}
-        className="absolute right-2.5 top-2.5 z-[400] flex items-center gap-1 rounded-lg bg-white px-2 py-1.5 text-xs font-semibold text-ink-2 shadow ring-1 ring-black/10 disabled:opacity-60"
-        aria-label={t("Show where I am")}
-      >
-        <LocateFixed className={cx("h-4 w-4 text-blue-600", locating && "motion-safe:animate-pulse")} /> {t("Me")}
-      </button>
+      <div ref={el} style={{ height: big ? Math.max(520, height) : height }} className="z-0 w-full bg-stone-100" aria-label={t("Map")} role="region" />
+      <div className="absolute right-2.5 top-2.5 z-[400] flex gap-1.5">
+        <button
+          onClick={locate}
+          disabled={locating}
+          className="flex items-center gap-1 rounded-lg bg-white px-2 py-1.5 text-xs font-semibold text-ink-2 shadow ring-1 ring-black/10 disabled:opacity-60"
+          aria-label={t("Show where I am")}
+        >
+          <LocateFixed className={cx("h-4 w-4 text-blue-600", locating && "motion-safe:animate-pulse")} /> {t("Me")}
+        </button>
+        {expandable && (
+          <button
+            onClick={() => setBig((b) => !b)}
+            className="rounded-lg bg-white px-2 py-1.5 text-ink-2 shadow ring-1 ring-black/10"
+            aria-label={big ? t("Smaller map") : t("Larger map")}
+            title={big ? t("Smaller map") : t("Larger map")}
+          >
+            {big ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+          </button>
+        )}
+      </div>
       {locErr && <p className="absolute inset-x-2 bottom-2 z-[400] rounded-lg bg-white/95 p-1.5 text-center text-[11px] text-neg shadow">{locErr}</p>}
     </div>
+  );
+}
+
+/** Colour key under a map. */
+export function MapLegend({ color }: { color: string }) {
+  const { t } = useT();
+  return (
+    <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[11px] text-ink-3">
+      <span className="flex items-center gap-1">
+        <i className="grid h-3.5 w-3.5 place-items-center rounded-full text-[8px] font-bold not-italic text-white" style={{ background: color }}>
+          1
+        </i>
+        {t("stops in order")}
+      </span>
+      <span>🛏 {t("hotel")}</span>
+      <span>✈ {t("flight")}</span>
+      <span className="flex items-center gap-1">
+        <i className="h-3.5 w-3.5 rounded-full border-2 not-italic" style={{ borderColor: color }} /> {t("+N = pins close together, tap to open")}
+      </span>
+    </p>
   );
 }

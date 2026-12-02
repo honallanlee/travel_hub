@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useT } from "@/lib/i18n";
 import { hasPin, parseLatLon } from "@/lib/mapPoints";
-import type { GuideDay, GuideItem, GuideItemKind, GuideLink, GuideNote, GuideStay, GuideWeather, TripGuide } from "@/lib/types";
+import type { GuideDay, GuideItem, GuideItemKind, GuideLink, GuideNote, GuidePlace, GuideStay, GuideWeather, TripGuide } from "@/lib/types";
 import { Button, cx, Field, inputCls, Modal } from "./ui";
 
 /**
@@ -49,6 +49,23 @@ const linksFrom = (s: string): GuideLink[] =>
     .filter((l) => /^https?:\/\//i.test(l.url));
 const linksTo = (l?: GuideLink[]) => (l ?? []).map((x) => `${x.label} | ${x.url}`).join("\n");
 const opt = (s: string) => s.trim() || undefined;
+/** "Name | search or pin" per line ⇄ places. Existing pins are kept when the line is unchanged. */
+const placesTo = (ps?: GuidePlace[]) =>
+  (ps ?? []).map((p) => [p.name, hasPin(p) ? `${p.lat}, ${p.lon}` : p.map].filter(Boolean).join(" | ")).join("\n");
+const placesFrom = (text: string, before?: GuidePlace[]): GuidePlace[] =>
+  lines(text)
+    .map((line) => {
+      const [name, rest] = line.split("|").map((x) => x.trim());
+      if (!name) return null;
+      const ll = rest ? parseLatLon(rest) : null;
+      const old = before?.find((p) => p.name === name && (!rest || p.map === rest));
+      const place: GuidePlace = { name };
+      if (rest && !ll) place.map = rest;
+      if (ll) Object.assign(place, { lat: Math.round(ll.lat * 1e6) / 1e6, lon: Math.round(ll.lon * 1e6) / 1e6 });
+      else if (old && hasPin(old)) Object.assign(place, { lat: old.lat, lon: old.lon });
+      return place;
+    })
+    .filter((x): x is GuidePlace => !!x);
 const pinText = (x: { lat?: number; lon?: number }) => (hasPin(x) ? `${x.lat}, ${x.lon}` : "");
 /** lat/lon from the pin field; an empty field removes the pin. */
 const pinFrom = (text: string): { lat?: number; lon?: number } => {
@@ -253,6 +270,7 @@ function ItemForm({ initial, busy, onSubmit }: { initial: GuideItem; busy: boole
     time: initial.time ?? "",
     kind: initial.kind,
     title: initial.title,
+    places: placesTo(initial.places),
     who: initial.who ?? "",
     detail: initial.detail ?? "",
     duration: initial.duration ?? "",
@@ -275,6 +293,7 @@ function ItemForm({ initial, busy, onSubmit }: { initial: GuideItem; busy: boole
         onSubmit({
           kind: f.kind,
           title: f.title.trim(),
+          places: optList(placesFrom(f.places, initial.places)),
           time: opt(f.time),
           who: opt(f.who),
           detail: opt(f.detail),
@@ -313,6 +332,13 @@ function ItemForm({ initial, busy, onSubmit }: { initial: GuideItem; busy: boole
       <Text label={t("Warning (optional)")} value={f.alert} onChange={set("alert")} />
       <Text label={t("Address")} value={f.address} onChange={set("address")} />
       <Text label={t("Map search (place name + town)")} value={f.map} onChange={set("map")} placeholder="上杉神社 米沢" />
+      <Area
+        label={t("Other places in this item (one per line)")}
+        value={f.places}
+        onChange={set("places")}
+        rows={3}
+        hint={t("e.g. “Chinatown” or “Gastown | Gastown Steam Clock Vancouver” or “Alcatraz | 37.8267, -122.4230”. Each gets its own pin.")}
+      />
       <Text
         label={t("Map pin (optional)")}
         value={f.pin}

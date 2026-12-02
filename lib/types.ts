@@ -196,6 +196,14 @@ export interface GuideLink {
   url: string;
 }
 
+export interface GuidePlace {
+  name: string;
+  /** search text if the name alone is ambiguous, e.g. "Gastown Steam Clock Vancouver" */
+  map?: string;
+  lat?: number;
+  lon?: number;
+}
+
 export interface GuideItem {
   time?: string; // "09:00–14:05"
   kind: GuideItemKind;
@@ -215,6 +223,8 @@ export interface GuideItem {
   /** map pin; filled by "Find map pins" or pasted from a Google Maps link */
   lat?: number;
   lon?: number;
+  /** further named places in this item (e.g. "Chinatown, Union Square, Lombard Street"), each with its own pin */
+  places?: GuidePlace[];
   phone?: string;
   links?: GuideLink[];
   /** alternatives shown under "or" */

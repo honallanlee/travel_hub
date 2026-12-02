@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cleanAddress, geocodeGuide } from "@/lib/geocode";
-import { dayStops, directionsUrl, missingPins, parseLatLon, tripStops } from "@/lib/mapPoints";
+import { boundsStops, dayStops, directionsUrl, findAirport, flightEnds, missingPins, parseLatLon, tripStops } from "@/lib/mapPoints";
 import type { TripGuide } from "@/lib/types";
 
 describe("parseLatLon", () => {
@@ -38,14 +38,15 @@ const guide = (): TripGuide => ({
 });
 
 describe("day and trip stops", () => {
-  it("numbers stops in order, merges repeated places and ends at the hotel", () => {
+  it("numbers every pinned stop in order (overlaps are grouped on the map) and ends at the hotel", () => {
     const s = dayStops(guide().days[0], guide().stays[0]);
-    expect(s.map((x) => [x.n, x.title])).toEqual([
-      [1, "Shop"],
-      [2, "Check in"],
-      [0, "Hotel"],
+    expect(s.map((x) => [x.n, x.title, x.role])).toEqual([
+      [1, "Shop", "stop"],
+      [2, "Check in", "stop"],
+      [3, "Dinner at hotel", "stop"],
+      [0, "Hotel", "hotel"],
     ]);
-    expect(tripStops(guide())[0].stops).toHaveLength(3);
+    expect(tripStops(guide())[0].stops).toHaveLength(4);
     expect(missingPins(guide())).toBe(1);
     expect(directionsUrl({ lat: 1, lon: 2 }, { lat: 3, lon: 4 })).toContain("origin=3,4&destination=1,2&travelmode=transit");
   });
@@ -66,7 +67,7 @@ describe("geocoding", () => {
       return new Response("[]");
     }) as unknown as typeof fetch;
     const r = await geocodeGuide(g, 10_000, fake);
-    expect(r).toEqual({ found: 1, missed: [], remaining: 0 });
+    expect(r).toEqual({ found: 1, missed: [], remaining: 0, suspicious: [] });
     expect(g.days[0].items[4]).toMatchObject({ lat: 38.2601, lon: 140.8822 });
     expect(g.days[0].items[1]).toMatchObject({ lat: 38.261, lon: 140.874 }); // existing pin untouched
     expect(calls).toHaveLength(1);
@@ -116,5 +117,92 @@ describe("US and UK places", () => {
     expect(telE164("2345 6789", countryCodeForTimezone("Asia/Hong_Kong"))).toBe("+85223456789");
     expect(telE164("022-212-1129", countryCodeForTimezone("Asia/Tokyo"))).toBe("+81222121129");
     expect(telE164("022-212-1129")).toBe("+81222121129");
+  });
+});
+
+describe("flights, named places and zoom", () => {
+  it("pins flights at the airports from the table, not from a search", () => {
+    expect(flightEnds({ title: "UO890 香港 → 仙台空港" })).toMatchObject({ from: { code: "HKG", lat: 22.30889, lon: 113.91444 }, to: { code: "SDJ" } });
+    expect(flightEnds({ title: "UO651 成田 NRT → 香港 HKG" })).toMatchObject({ from: { code: "NRT" }, to: { code: "HKG" } });
+    expect(flightEnds({ title: "Oakland / San Francisco → Las Vegas" })).toMatchObject({ from: { code: "OAK" }, to: { code: "LAS" } });
+    expect(flightEnds({ title: "Las Vegas → Vancouver" })).toMatchObject({ from: { code: "LAS" }, to: { code: "YVR" } });
+    expect(findAirport("Tokyo Tower")).toBeNull();
+  });
+
+  it("starts the day at last night's hotel, gives each named place a pin, and keeps long flights out of the zoom", () => {
+    const stays = [
+      { key: "a", name: "Hotel A", nights: [], lat: 38.25, lon: 140.88 },
+      { key: "b", name: "Hotel B", nights: [], lat: 38.74, lon: 140.72 },
+    ];
+    const day = {
+      day: 2,
+      date: "2026-12-13",
+      title: "Day",
+      stay: "b",
+      items: [
+        { kind: "flight" as const, title: "UO890 香港 → 仙台空港", lat: 22.57, lon: 120.34 },
+        { kind: "activity" as const, title: "Town walk", lat: 38.73, lon: 140.69, places: [{ name: "Shrine", lat: 38.74, lon: 140.71 }, { name: "No pin yet" }] },
+      ],
+    };
+    const s = dayStops(day, stays[1], stays[0]);
+    expect(s.map((x) => [x.role, x.n, x.title])).toEqual([
+      ["start", 0, "Hotel A"],
+      ["flight-from", 0, "Hong Kong International Airport (HKG)"],
+      ["flight-to", 0, "Sendai Airport (SDJ)"],
+      ["stop", 1, "Town walk"],
+      ["stop", 2, "Shrine"],
+      ["hotel", 0, "Hotel B"],
+    ]);
+    // Hong Kong is drawn but doesn't zoom the day out to all of East Asia
+    expect(boundsStops(s).map((x) => x.title)).not.toContain("Hong Kong International Airport (HKG)");
+    expect(boundsStops(s).map((x) => x.title)).toContain("Sendai Airport (SDJ)");
+  });
+});
+
+describe("geocoding sanity check", () => {
+  it("rejects an answer hundreds of km from the rest of the day and tries the next source", async () => {
+    const g: TripGuide = {
+      title: "T",
+      startDate: "2026-12-15",
+      endDate: "2026-12-15",
+      notes: [],
+      stays: [{ key: "zao", name: "Zao hotel", nights: ["2026-12-15"], lat: 38.17432, lon: 140.417908 }],
+      days: [{ day: 4, date: "2026-12-15", title: "銀山温泉 → 山形 → 蔵王", stay: "zao", items: [{ kind: "bus", title: "山形 → 蔵王温泉", map: "山形駅" }] }],
+    };
+    const fake = (async (url: string) => {
+      // OpenStreetMap returns a "山形" near Fujisawa (~300 km away); GSI returns Yamagata Station
+      if (url.includes("nominatim")) return new Response(JSON.stringify([{ lat: "35.362923", lon: "139.473055" }]));
+      if (url.includes("msearch.gsi.go.jp")) return new Response(JSON.stringify([{ geometry: { coordinates: [140.327456, 38.248708] } }]));
+      return new Response("[]");
+    }) as unknown as typeof fetch;
+    const r = await geocodeGuide(g, 10_000, fake);
+    expect(r.found).toBe(1);
+    expect(g.days[0].items[0]).toMatchObject({ lat: 38.248708, lon: 140.327456 });
+  }, 10_000);
+
+  it("reports existing pins that sit far from the rest of their day", async () => {
+    const g: TripGuide = {
+      title: "T",
+      startDate: "2026-12-15",
+      endDate: "2026-12-15",
+      notes: [],
+      stays: [{ key: "zao", name: "Zao hotel", nights: ["2026-12-15"], lat: 38.17432, lon: 140.417908 }],
+      days: [{ day: 4, date: "2026-12-15", title: "Day 4", stay: "zao", items: [{ kind: "bus", title: "Shuttle", lat: 35.362923, lon: 139.473055 }] }],
+    };
+    const r = await geocodeGuide(g, 10_000, (async () => new Response("[]")) as unknown as typeof fetch);
+    expect(r.suspicious).toEqual(["Day 4: Shuttle"]);
+  });
+});
+
+import { hasDayMap } from "@/lib/mapPoints";
+
+describe("zoom and empty days", () => {
+  it("doesn't zoom out to a far-away start hotel, and a hotel alone isn't a day map", () => {
+    const far = { key: "s", name: "Sendai hotel", nights: [], lat: 38.259, lon: 140.877 };
+    const near = { key: "n", name: "Naruko ryokan", nights: [], lat: 38.739, lon: 140.718 };
+    const day = { day: 2, date: "2026-12-13", title: "D", stay: "n", items: [{ kind: "activity" as const, title: "Gorge", lat: 38.729, lon: 140.69 }] };
+    const s = dayStops(day, near, far);
+    expect(boundsStops(s).map((x) => x.title)).toEqual(["Gorge", "Naruko ryokan"]);
+    expect(hasDayMap(dayStops({ ...day, items: [{ kind: "train" as const, title: "Long train" }] }, undefined, near))).toBe(false);
   });
 });

@@ -43,8 +43,8 @@ import { todayIn } from "@/lib/dates";
 import { countryCodeForTimezone, telE164 } from "@/lib/phone";
 import LinkCheck from "./LinkCheck";
 import FindPins from "./FindPins";
-import TripMap from "./TripMap";
-import { dayColor, dayStops, missingPins, tripStops } from "@/lib/mapPoints";
+import TripMap, { MapLegend } from "./TripMap";
+import { dayColor, dayStops, hasDayMap, mapsSearchUrl, missingPins, tripStops, type MapStop } from "@/lib/mapPoints";
 import GuideEditor, { editGuide, isRedacted, itemList, type GuideTarget } from "./GuideEditor";
 import { Button, Card, cx, SectionTitle } from "./ui";
 
@@ -289,6 +289,7 @@ export default function GuideTab({
             day={current}
             dayIndex={dayIndex}
             stay={stayFor(current.stay)}
+            lastNight={dayIndex > 0 ? stayFor(guide.days[dayIndex - 1].stay) : undefined}
             weather={guide.weather}
             live={live}
             unlocked={unlocked}
@@ -423,6 +424,7 @@ function DayView({
   day,
   dayIndex,
   stay,
+  lastNight,
   weather,
   live,
   unlocked,
@@ -433,6 +435,7 @@ function DayView({
   day: GuideDay;
   dayIndex: number;
   stay?: GuideStay;
+  lastNight?: GuideStay;
   weather?: GuideWeather;
   live: LiveWeather | null;
   unlocked: boolean;
@@ -442,6 +445,12 @@ function DayView({
 }) {
   const { t } = useT();
   const dayCost = useMemo(() => day.items.reduce((a, i) => a + (i.cost && !i.who ? i.cost : 0), 0), [day.items]);
+  // Pin numbers per itinerary row, matching the numbers on the day map.
+  const pinNos = useMemo(() => {
+    const m = new Map<number, number[]>();
+    for (const s of dayStops(day, stay, lastNight)) if (s.role === "stop" && s.itemIndex !== undefined) m.set(s.itemIndex, [...(m.get(s.itemIndex) ?? []), s.n]);
+    return m;
+  }, [day, stay, lastNight]);
   const forecast = weatherForDay(weather, live, day.date, day.weatherPlaces ?? []);
 
   return (
@@ -465,11 +474,11 @@ function DayView({
         </div>
       )}
 
-      <DayMap day={day} stay={stay} />
+      <DayMap day={day} stay={stay} lastNight={lastNight} />
 
       <Card className="divide-y divide-line">
         {day.items.map((it, i) => (
-          <ItemRow key={i} item={it} unlocked={unlocked} ctx={ctx} list={day.day} index={i} count={day.items.length} />
+          <ItemRow key={i} item={it} unlocked={unlocked} ctx={ctx} list={day.day} index={i} count={day.items.length} pins={pinNos.get(i)} color={dayColor(day.day)} />
         ))}
         {day.items.length === 0 && <p className="p-4 text-center text-sm text-ink-3">{t("Nothing planned yet.")}</p>}
       </Card>
@@ -505,8 +514,13 @@ function ItemRow({
   index,
   count,
   option,
+  pins,
+  color,
 }: {
   item: GuideItem;
+  /** numbers of this item's pins on the day map */
+  pins?: number[];
+  color?: string;
   unlocked: boolean;
   nested?: boolean;
   ctx?: EditCtx | null;
@@ -534,7 +548,22 @@ function ItemRow({
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             {item.time && <p className="tabular text-xs font-semibold text-indigo-700">{item.time}</p>}
-            <p className={cx("font-semibold leading-snug", nested ? "text-xs" : "text-sm")}>{item.title}</p>
+            <p className={cx("font-semibold leading-snug", nested ? "text-xs" : "text-sm")}>
+              {pins?.map((n) => (
+                <span
+                  key={n}
+                  className="mr-1 inline-grid h-4 min-w-4 place-items-center rounded-full px-1 align-[1px] text-[10px] font-bold text-white"
+                  style={{ background: color }}
+                  title={t("Pin {n} on the map", { n })}
+                >
+                  {n}
+                </span>
+              ))}
+              {item.title}
+            </p>
+            {item.places && item.places.length > 0 && (
+              <p className="text-[11px] text-ink-3">📍 {item.places.map((p) => p.name).join(" · ")}</p>
+            )}
           </div>
           {canEdit && (
             <RowControls
@@ -841,9 +870,9 @@ function MiniWeather({ w }: { w?: DayWeather }) {
 const DAYMAP_KEY = "tms:guide-daymap";
 
 /** The day's stops on a map (collapsible; the choice is remembered on this phone). */
-function DayMap({ day, stay }: { day: GuideDay; stay?: GuideStay }) {
+function DayMap({ day, stay, lastNight }: { day: GuideDay; stay?: GuideStay; lastNight?: GuideStay }) {
   const { t } = useT();
-  const stops = useMemo(() => dayStops(day, stay), [day, stay]);
+  const stops = useMemo(() => dayStops(day, stay, lastNight), [day, stay, lastNight]);
   const routes = useMemo(() => [{ color: dayColor(day.day), stops }], [day.day, stops]);
   const [open, setOpen] = useState(true);
   useEffect(() => {
@@ -851,7 +880,16 @@ function DayMap({ day, stay }: { day: GuideDay; stay?: GuideStay }) {
       if (localStorage.getItem(DAYMAP_KEY) === "closed") setOpen(false);
     } catch {}
   }, []);
-  if (stops.length === 0) return null;
+  const places = stops.filter((s) => s.role === "stop").length;
+  if (!hasDayMap(stops)) {
+    const travel = day.items.some((i) => ["flight", "train", "bus", "car"].includes(i.kind));
+    return (
+      <p className="mb-2 flex items-center gap-1.5 px-1 text-xs text-ink-3">
+        <MapPin className="h-3.5 w-3.5" />
+        {travel ? t("Travel day — no places with a map pin.") : t("No places with a map pin on this day yet.")}
+      </p>
+    );
+  }
   const toggle = () => {
     setOpen((o) => {
       try {
@@ -864,11 +902,16 @@ function DayMap({ day, stay }: { day: GuideDay; stay?: GuideStay }) {
     <div className="mb-2">
       <button onClick={toggle} className="mb-1.5 flex w-full items-center justify-between px-1 text-xs font-semibold text-ink-2" aria-expanded={open}>
         <span className="flex items-center gap-1.5">
-          <MapPin className="h-3.5 w-3.5" /> {t("Map of the day ({n} stops)", { n: stops.filter((s) => !s.hotel).length })}
+          <MapPin className="h-3.5 w-3.5" /> {t("Map of the day ({n} stops)", { n: places })}
         </span>
         <ChevronDown className={cx("h-4 w-4 transition", open && "rotate-180")} />
       </button>
-      {open && <TripMap routes={routes} height={240} />}
+      {open && (
+        <>
+          <TripMap routes={routes} height={300} />
+          <MapLegend color={dayColor(day.day)} />
+        </>
+      )}
     </div>
   );
 }
@@ -902,7 +945,8 @@ function WholeTripMap({ guide, fmt, today }: { guide: TripGuide; fmt: Fmt; today
                 return (
                   <button
                     key={r.day}
-                    disabled={!r.stops.length}
+                    disabled={!hasDayMap(r.stops)}
+                    title={r.stops.length ? undefined : t("No map pins on this day")}
                     onClick={() => setOnly(r.day)}
                     className={cx(
                       "flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 disabled:opacity-40",
@@ -919,15 +963,51 @@ function WholeTripMap({ guide, fmt, today }: { guide: TripGuide; fmt: Fmt; today
             </div>
           </div>
           <TripMap routes={routes} height={420} />
+          <MapLegend color={only ? dayColor(only) : "#334155"} />
+          {all.some((r) => !hasDayMap(r.stops)) && (
+            <p className="mt-1 px-1 text-[11px] text-ink-3">
+              {t("Greyed-out days have no places with a map pin (usually travel days).")}
+            </p>
+          )}
           {only !== null && (
             <p className="mt-2 px-1 text-xs text-ink-3">
               {fmt(guide.days.find((d) => d.day === only)!.date, { weekday: "long", day: "numeric", month: "long" })} ·{" "}
               {guide.days.find((d) => d.day === only)!.title}
             </p>
           )}
+          <PinList routes={routes} />
           <p className="mt-2 px-1 text-[11px] text-ink-3">{t("Tap a pin for Google Maps and directions. Map data © OpenStreetMap contributors.")}</p>
         </>
       )}
     </div>
+  );
+}
+
+/** Every pin by name, so nothing hidden on the map is lost. */
+function PinList({ routes }: { routes: { day: number; color: string; stops: MapStop[] }[] }) {
+  const { t } = useT();
+  return (
+    <details className="mt-3 rounded-2xl bg-surface p-3 text-xs ring-1 ring-line">
+      <summary className="cursor-pointer font-semibold text-ink-2">{t("All places on the map ({n})", { n: routes.reduce((a, r) => a + r.stops.length, 0) })}</summary>
+      <div className="mt-2 space-y-2">
+        {routes.map((r) => (
+          <div key={r.day}>
+            <p className="font-semibold" style={{ color: r.color }}>
+              {t("Day {n}", { n: r.day })}
+            </p>
+            <ul className="mt-0.5 space-y-0.5">
+              {r.stops.map((s, i) => (
+                <li key={i} className="flex gap-1.5">
+                  <span className="w-5 shrink-0 text-center">{s.role === "stop" ? s.n : s.role.startsWith("flight") ? "✈" : "🛏"}</span>
+                  <a href={mapsSearchUrl(s)} target="_blank" rel="noreferrer" className="min-w-0 truncate text-indigo-700">
+                    {s.title}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </details>
   );
 }

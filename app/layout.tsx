@@ -33,6 +33,10 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
+      <head>
+        {/* Start the connection to the map-image server early, so the first map isn't grey for long. */}
+        <link rel="preconnect" href="https://tile.openstreetmap.org" crossOrigin="anonymous" />
+      </head>
       <body className="min-h-dvh antialiased">
         <LanguageProvider>{children}</LanguageProvider>
         <Analytics />

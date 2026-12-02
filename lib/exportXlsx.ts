@@ -7,7 +7,7 @@
  */
 import type ExcelJSType from "exceljs";
 import { computeTripTotals, prepaidShareBase } from "./personTotals";
-import { telE164 } from "./phone";
+import { countryCodeForTimezone, telE164 } from "./phone";
 import { computeLedger, currencyDecimals, KITTY_ID, type Ledger } from "./settlement";
 import { CATEGORIES, TX_TYPES, type GuideItem, type TripBundle, type TripGuide } from "./types";
 
@@ -434,7 +434,7 @@ export function buildTripWorkbook(Excel: ExcelJS, { bundle, guide, t = (k, v) =>
       row.getCell(6).value = [it.detail, it.duration, it.cost ? `¥${it.cost.toLocaleString("en")} pp` : ""].filter(Boolean).join(" · ");
       row.getCell(7).value = it.who ?? "";
       if (it.address || it.map) row.getCell(8).value = { text: it.address ?? it.map!, hyperlink: mapsUrl(it.map && it.address ? `${it.map} ${it.address}` : it.address ?? it.map!) };
-      if (it.phone) row.getCell(9).value = { text: it.phone, hyperlink: `tel:${telE164(it.phone)}` };
+      if (it.phone) row.getCell(9).value = { text: it.phone, hyperlink: `tel:${telE164(it.phone, countryCodeForTimezone(guide.timezone))}` };
       row.getCell(10).value = (it.links ?? []).map((l) => `${l.label}: ${l.url}`).join("\n");
       row.getCell(11).value = [...(it.alert ? [`⚠ ${it.alert}`] : []), ...(it.notes ?? []), ...(it.private ?? [])].join("\n");
       row.alignment = { wrapText: true, vertical: "top" };
@@ -458,7 +458,7 @@ export function buildTripWorkbook(Excel: ExcelJS, { bundle, guide, t = (k, v) =>
       row.getCell(5).value = s.name + (s.who ? ` (${s.who})` : "");
       row.getCell(6).value = [s.checkIn && `Check-in ${s.checkIn}`, s.checkOut && `Check-out ${s.checkOut}`].filter(Boolean).join(" · ");
       if (s.address || s.map) row.getCell(8).value = { text: s.address ?? s.map!, hyperlink: mapsUrl(s.map && s.address ? `${s.map} ${s.address}` : s.address ?? s.map!) };
-      if (s.phone) row.getCell(9).value = { text: s.phone, hyperlink: `tel:${telE164(s.phone)}` };
+      if (s.phone) row.getCell(9).value = { text: s.phone, hyperlink: `tel:${telE164(s.phone, countryCodeForTimezone(guide.timezone))}` };
       row.getCell(10).value = (s.links ?? []).map((l) => `${l.label}: ${l.url}`).join("\n");
       row.getCell(11).value = [...(s.rooms ?? []), ...(s.notes ?? []), ...(s.private ?? [])].join("\n");
       row.alignment = { wrapText: true, vertical: "top" };

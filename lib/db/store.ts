@@ -13,7 +13,8 @@ export type Table =
   | "trip_guides"
   | "trip_guide_versions"
   | "prepaid_items"
-  | "auth_attempts";
+  | "auth_attempts"
+  | "trip_passkeys";
 type Row = Record<string, unknown> & { id: string };
 /** Equality filter; an array value means `IN (...)`. */
 export type Where = Record<string, string | string[]>;
@@ -135,6 +136,7 @@ const FKS: Record<Table, FkRule[]> = {
     { table: "trip_guides", column: "trip_id", onDelete: "cascade" },
     { table: "trip_guide_versions", column: "trip_id", onDelete: "cascade" },
     { table: "prepaid_items", column: "trip_id", onDelete: "cascade" },
+    { table: "trip_passkeys", column: "trip_id", onDelete: "cascade" },
   ],
   mini_groups: [{ table: "participants", column: "mini_group_id", onDelete: "set null" }],
   participants: [
@@ -153,10 +155,12 @@ const FKS: Record<Table, FkRule[]> = {
   trip_guide_versions: [],
   prepaid_items: [],
   auth_attempts: [],
+  trip_passkeys: [],
 };
 
 const DEFAULTS: Partial<Record<Table, () => Record<string, unknown>>> = {
-  trips: () => ({ base_currency: "JPY", created_at: new Date().toISOString() }),
+  trips: () => ({ base_currency: "JPY", created_at: new Date().toISOString(), locked: false, lock_hash: null, lock_version: 0 }),
+  trip_passkeys: () => ({ counter: 0, transports: null, label: null, created_at: new Date().toISOString() }),
   participants: () => ({ mini_group_id: null, is_treasurer: false, avatar_media_id: null }),
   media: () => ({ participant_id: null, caption: null, uploaded_by: null, created_at: new Date().toISOString() }),
   transactions: () => ({
@@ -207,6 +211,7 @@ class MemoryStore implements Store {
       trip_guide_versions: [],
       prepaid_items: [],
       auth_attempts: [],
+      trip_passkeys: [],
     };
     // Tables added after the store was created (e.g. during hot reload) start empty.
     for (const t of Object.keys(FKS) as Table[]) g.__tms_memory[t] ??= [];

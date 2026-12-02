@@ -87,7 +87,7 @@ export function lineItems(v: unknown): LineItem[] | null {
       description: str(o.description, `line_items[${i}].description`, { max: 200, optional: true }) || `Item ${i + 1}`,
       ...(en ? { en } : {}),
       ...(zh ? { zh } : {}),
-      amount: num(o.amount, `line_items[${i}].amount`, { min: -1e7, max: 1e7 }),
+      amount: num(o.amount, `line_items[${i}].amount`, { min: -1e9, max: 1e9 }),
       assignees,
     };
   });

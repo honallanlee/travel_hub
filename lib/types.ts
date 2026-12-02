@@ -29,7 +29,7 @@ export const CATEGORIES = [
 export type Category = (typeof CATEGORIES)[number];
 
 export const CURRENCIES = [
-  "JPY", "GBP", "USD", "EUR", "HKD", "AUD", "CAD", "CHF", "CNY", "TWD", "KRW", "SGD", "MYR", "THB", "PHP", "IDR", "INR", "NZD", "SEK", "NOK", "DKK",
+  "JPY", "GBP", "USD", "EUR", "HKD", "AUD", "CAD", "CHF", "CNY", "TWD", "KRW", "SGD", "MYR", "THB", "VND", "PHP", "IDR", "INR", "NZD", "SEK", "NOK", "DKK",
 ];
 
 export interface Trip {
@@ -37,6 +37,12 @@ export interface Trip {
   name: string;
   base_currency: string;
   created_at?: string;
+  /** locked trips are only shown after the group passcode or a passkey (or in Treasurer Mode) */
+  locked?: boolean;
+  /** set on locked trips in the trip list when this visitor hasn't unlocked them (name is hidden) */
+  hidden?: boolean;
+  /** passkeys saved for this trip (count only) */
+  passkeys?: number;
 }
 
 export interface MiniGroup {

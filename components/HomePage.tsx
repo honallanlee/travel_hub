@@ -160,8 +160,11 @@ export default function Home({ initial }: { initial?: { trips: Trip[]; storage: 
           {trips.map((trip) => (
             <Link key={trip.id} href={`/trips/${trip.id}`} className="flex items-center justify-between px-4 py-3.5 hover:bg-stone-50">
               <div>
-                <p className="font-semibold">{trip.name}</p>
-                <p className="text-xs text-ink-3">{t("Base currency {code}", { code: trip.base_currency })}</p>
+                <p className="flex items-center gap-1.5 font-semibold">
+                  {trip.locked && <Lock className="h-3.5 w-3.5 shrink-0 text-ink-3" aria-label={t("Locked")} />}
+                  {trip.hidden ? <span className="text-ink-2">{t("Private trip")}</span> : trip.name}
+                </p>
+                <p className="text-xs text-ink-3">{trip.hidden ? t("Tap to unlock with the passcode or a passkey") : t("Base currency {code}", { code: trip.base_currency })}</p>
               </div>
               <ChevronRight className="h-5 w-5 text-ink-3" />
             </Link>

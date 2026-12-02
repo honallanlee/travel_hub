@@ -39,6 +39,7 @@ import PeopleModal from "./PeopleModal";
 import PhotosTab from "./PhotosTab";
 import PlannerTab from "./PlannerTab";
 import TransactionModal, { type TxModalState, type TxPrefill } from "./TransactionModal";
+import TripLock, { forgetTripOnDevice } from "./TripLock";
 import TripMenu from "./TripMenu";
 import { cx, Toast } from "./ui";
 import UnlockModal from "./UnlockModal";
@@ -60,6 +61,7 @@ type Offline = { savedAt: string } | null;
 
 const cacheKey = (id: string) => `tms:cache:${id}`;
 const guideCacheKey = (id: string) => `tms:guide:${id}`;
+const PLANNER_KEY = "tms:showPlanner";
 
 export default function TripApp({
   tripId,
@@ -76,6 +78,7 @@ export default function TripApp({
   const [bundle, setBundle] = useState<LoadedBundle | null>(initialBundle ?? null);
   const [offline, setOffline] = useState<Offline>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [locked, setLocked] = useState(false);
   /** showing the saved copy while the latest version loads (editing waits until it arrives) */
   const [refreshing, setRefreshing] = useState(false);
   const [tab, setTab] = useState<Tab>("feed");
@@ -117,7 +120,31 @@ export default function TripApp({
     loadGuide();
   }, [loadGuide, tr.unlocked]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const visibleTabs = TABS.filter((x) => x.id !== "guide" || guide);
+  // The budget Planner is hidden unless turned on in the menu (saved on this device).
+  const [showPlanner, setShowPlanner] = useState(false);
+  useEffect(() => {
+    try {
+      setShowPlanner(localStorage.getItem(PLANNER_KEY) === "1");
+    } catch {}
+  }, []);
+  const togglePlanner = (on: boolean) => {
+    setShowPlanner(on);
+    try {
+      localStorage.setItem(PLANNER_KEY, on ? "1" : "0");
+    } catch {}
+    if (!on && tab === "planner") setTab("feed");
+  };
+  useEffect(() => {
+    if (tab === "planner" && !showPlanner) {
+      try {
+        if (localStorage.getItem(PLANNER_KEY) !== "1") setTab("feed");
+      } catch {
+        setTab("feed");
+      }
+    }
+  }, [tab, showPlanner]);
+
+  const visibleTabs = TABS.filter((x) => (x.id !== "guide" || guide) && (x.id !== "planner" || showPlanner));
 
   /**
    * Loads the trip and keeps a copy on this device. If the server or database is
@@ -134,6 +161,13 @@ export default function TripApp({
         localStorage.setItem(cacheKey(tripId), JSON.stringify({ savedAt: new Date().toISOString(), bundle: fresh }));
       } catch {}
     } catch (e) {
+      if (e instanceof ApiError && e.status === 403) {
+        // Locked trip and this device has no access (or it was revoked): forget the saved copy.
+        forgetTripOnDevice(tripId);
+        setBundle(null);
+        setLocked(true);
+        return;
+      }
       const notFound = e instanceof ApiError && e.status === 404;
       let cached: { savedAt: string; bundle: LoadedBundle } | null = null;
       try {
@@ -205,6 +239,7 @@ export default function TripApp({
   };
   const openEdit = (tx: Transaction) => canEdit && setTxModal({ mode: "edit", tx });
 
+  if (locked) return <TripLock tripId={tripId} />;
   if (loadErr && !bundle) {
     return (
       <main className="mx-auto max-w-md p-6 text-center">
@@ -308,7 +343,7 @@ export default function TripApp({
           {tab === "analytics" && (
             <AnalyticsTab bundle={bundle} unlocked={canEdit} run={run} onRecordPayment={(prefill) => openNew("CASH_EXPENSE", undefined, prefill)} />
           )}
-          {tab === "planner" && <PlannerTab bundle={bundle} unlocked={canEdit} run={run} />}
+          {tab === "planner" && showPlanner && <PlannerTab bundle={bundle} unlocked={canEdit} run={run} />}
           {tab === "guide" && guide && (
             <GuideTab
               tripId={tripId}
@@ -390,6 +425,9 @@ export default function TripApp({
             bundle={bundle}
             guide={guide}
             unlocked={canEdit}
+            treasurer={tr.unlocked}
+            showPlanner={showPlanner}
+            onTogglePlanner={togglePlanner}
             onClose={() => setShowMenu(false)}
             onManage={() => {
               setShowMenu(false);

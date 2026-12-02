@@ -53,7 +53,7 @@ export default function PrepaidModal({
       const r = await api<{ date: string; rates: Record<string, number> }>(`/api/rates?base=${currency}`);
       const x = r.rates[base];
       if (!x) throw new Error();
-      setRate(String(round2(x * 10000) / 10000));
+      setRate(String(Number(x.toPrecision(6))));
       setRateMsg(t("Rate on {date}", { date: r.date }));
     } catch {
       setRateMsg(t("Exchange rates are unavailable right now — enter a rate manually"));

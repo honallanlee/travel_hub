@@ -157,6 +157,29 @@ CREATE INDEX IF NOT EXISTS prepaid_items_trip_idx ON prepaid_items(trip_id);
 CREATE INDEX IF NOT EXISTS transactions_receipt_idx ON transactions(receipt_url) WHERE receipt_url IS NOT NULL;
 CREATE INDEX IF NOT EXISTS trip_guide_versions_trip_idx ON trip_guide_versions(trip_id, saved_at DESC);
 
+-- Small rates (e.g. 1 VND = 0.000039 USD) need more than 6 decimals.
+ALTER TABLE transactions ALTER COLUMN exchange_rate_to_base TYPE NUMERIC(20, 10);
+ALTER TABLE prepaid_items ALTER COLUMN exchange_rate_to_base TYPE NUMERIC(20, 10);
+
+-- Private (locked) trips: passcode stored only as a scrypt hash; lock_version signs devices out
+-- when the passcode changes. Passkeys (WebAuthn) store only the public key.
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS locked BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS lock_hash TEXT;
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS lock_version INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS trip_passkeys (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  trip_id UUID NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+  credential_id TEXT NOT NULL UNIQUE,
+  public_key TEXT NOT NULL,
+  counter BIGINT NOT NULL DEFAULT 0,
+  transports JSONB,
+  label TEXT,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS trip_passkeys_trip_idx ON trip_passkeys(trip_id);
+
+
 -- Row Level Security: all reads and writes go through the Next.js API using the
 -- service-role key (which bypasses RLS). Enabling RLS with no policies means the
 -- public anon key cannot read or write these tables directly.
@@ -171,6 +194,7 @@ ALTER TABLE trip_guides ENABLE ROW LEVEL SECURITY;
 ALTER TABLE trip_guide_versions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE prepaid_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE auth_attempts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE trip_passkeys ENABLE ROW LEVEL SECURITY;
 
 -- Second layer: the app never uses the public (anon) or signed-in (authenticated) API roles, so they
 -- get no access to app tables or functions at all, now or for tables created later.

@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useT } from "@/lib/i18n";
+import { hasPin, parseLatLon } from "@/lib/mapPoints";
 import type { GuideDay, GuideItem, GuideItemKind, GuideLink, GuideNote, GuideStay, GuideWeather, TripGuide } from "@/lib/types";
 import { Button, cx, Field, inputCls, Modal } from "./ui";
 
@@ -48,6 +49,12 @@ const linksFrom = (s: string): GuideLink[] =>
     .filter((l) => /^https?:\/\//i.test(l.url));
 const linksTo = (l?: GuideLink[]) => (l ?? []).map((x) => `${x.label} | ${x.url}`).join("\n");
 const opt = (s: string) => s.trim() || undefined;
+const pinText = (x: { lat?: number; lon?: number }) => (hasPin(x) ? `${x.lat}, ${x.lon}` : "");
+/** lat/lon from the pin field; an empty field removes the pin. */
+const pinFrom = (text: string): { lat?: number; lon?: number } => {
+  const ll = text.trim() ? parseLatLon(text) : null;
+  return ll ? { lat: Math.round(ll.lat * 1e6) / 1e6, lon: Math.round(ll.lon * 1e6) / 1e6 } : { lat: undefined, lon: undefined };
+};
 const optList = <T,>(a: T[]) => (a.length ? a : undefined);
 
 /** True when booking references were stripped (viewer isn't the Treasurer) — never save that copy. */
@@ -211,9 +218,21 @@ function Area({ label, value, onChange, hint, rows = 3 }: { label: string; value
   );
 }
 
-function Text({ label, value, onChange, placeholder }: { label: string; value: string; onChange: (v: string) => void; placeholder?: string }) {
+function Text({
+  label,
+  value,
+  onChange,
+  placeholder,
+  hint,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  hint?: string;
+}) {
   return (
-    <Field label={label}>
+    <Field label={label} hint={hint}>
       <input className={inputCls} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
     </Field>
   );
@@ -241,6 +260,7 @@ function ItemForm({ initial, busy, onSubmit }: { initial: GuideItem; busy: boole
     alert: initial.alert ?? "",
     address: initial.address ?? "",
     map: initial.map ?? "",
+    pin: pinText(initial),
     phone: initial.phone ?? "",
     notes: (initial.notes ?? []).join("\n"),
     links: linksTo(initial.links),
@@ -263,6 +283,7 @@ function ItemForm({ initial, busy, onSubmit }: { initial: GuideItem; busy: boole
           alert: opt(f.alert),
           address: opt(f.address),
           map: opt(f.map),
+          ...pinFrom(f.pin),
           phone: opt(f.phone),
           notes: optList(lines(f.notes)),
           links: optList(linksFrom(f.links)),
@@ -292,6 +313,17 @@ function ItemForm({ initial, busy, onSubmit }: { initial: GuideItem; busy: boole
       <Text label={t("Warning (optional)")} value={f.alert} onChange={set("alert")} />
       <Text label={t("Address")} value={f.address} onChange={set("address")} />
       <Text label={t("Map search (place name + town)")} value={f.map} onChange={set("map")} placeholder="上杉神社 米沢" />
+      <Text
+        label={t("Map pin (optional)")}
+        value={f.pin}
+        onChange={set("pin")}
+        placeholder="38.2601, 140.8822"
+        hint={
+          f.pin.trim() && !parseLatLon(f.pin)
+            ? t("Couldn't read a location — paste coordinates or a Google Maps link to the exact place")
+            : t("Paste a Google Maps link or “lat, lon”. Leave empty to let “Find map pins” look it up.")
+        }
+      />
       <Text label={t("Phone")} value={f.phone} onChange={set("phone")} />
       <Area label={t("Notes (one per line)")} value={f.notes} onChange={set("notes")} />
       <Area label={t("Links (label | https://…, one per line)")} value={f.links} onChange={set("links")} rows={2} />
@@ -316,6 +348,7 @@ function StayForm({ initial, busy, onSubmit }: { initial: GuideStay; busy: boole
     nights: initial.nights.join("\n"),
     address: initial.address ?? "",
     map: initial.map ?? "",
+    pin: pinText(initial),
     phone: initial.phone ?? "",
     checkIn: initial.checkIn ?? "",
     checkOut: initial.checkOut ?? "",
@@ -338,6 +371,7 @@ function StayForm({ initial, busy, onSubmit }: { initial: GuideStay; busy: boole
           nights,
           address: opt(f.address),
           map: opt(f.map),
+          ...pinFrom(f.pin),
           phone: opt(f.phone),
           checkIn: opt(f.checkIn),
           checkOut: opt(f.checkOut),
@@ -353,6 +387,17 @@ function StayForm({ initial, busy, onSubmit }: { initial: GuideStay; busy: boole
       <Area label={t("Nights (YYYY-MM-DD, one per line)")} value={f.nights} onChange={set("nights")} rows={2} />
       <Text label={t("Address")} value={f.address} onChange={set("address")} />
       <Text label={t("Map search (place name + town)")} value={f.map} onChange={set("map")} placeholder="上杉神社 米沢" />
+      <Text
+        label={t("Map pin (optional)")}
+        value={f.pin}
+        onChange={set("pin")}
+        placeholder="38.2601, 140.8822"
+        hint={
+          f.pin.trim() && !parseLatLon(f.pin)
+            ? t("Couldn't read a location — paste coordinates or a Google Maps link to the exact place")
+            : t("Paste a Google Maps link or “lat, lon”. Leave empty to let “Find map pins” look it up.")
+        }
+      />
       <Text label={t("Phone")} value={f.phone} onChange={set("phone")} />
       <div className="grid grid-cols-2 gap-2">
         <Text label={t("Check-in")} value={f.checkIn} onChange={set("checkIn")} placeholder="15:00" />

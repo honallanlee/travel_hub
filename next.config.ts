@@ -8,17 +8,18 @@ const siteOrigin =
   (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "");
 
 /**
- * Content Security Policy. The browser only ever talks to this site: exchange rates, weather
- * and receipt reading all run on the server. Next.js needs inline scripts/styles for its page
+ * Content Security Policy. Apart from OpenStreetMap map images, the browser only talks to this
+ * site: exchange rates, weather, map-pin lookups and receipt reading all run on the server. Next.js needs inline scripts/styles for its page
  * data; 'unsafe-eval' is only for the dev server's hot reload.
  */
 const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval' https://va.vercel-scripts.com" : ""}`,
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  // OpenStreetMap tiles for the itinerary maps
+  "img-src 'self' data: blob: https://tile.openstreetmap.org",
   "font-src 'self' data:",
-  `connect-src 'self'${isDev ? " ws: https://va.vercel-scripts.com" : ""}`,
+  `connect-src 'self' https://tile.openstreetmap.org${isDev ? " ws: https://va.vercel-scripts.com" : ""}`,
   "worker-src 'self'",
   "manifest-src 'self'",
   "media-src 'self' blob:",
@@ -34,10 +35,10 @@ const securityHeaders = [
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-  // Camera allowed for this site only (receipt photos taken on the spot); never for embedded third parties.
+  // Camera (receipt photos on the spot) and location ("Me" on the maps) for this site only; never for embedded third parties.
   {
     key: "Permissions-Policy",
-    value: "camera=(self), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=(), serial=(), hid=(), browsing-topics=()",
+    value: "camera=(self), microphone=(), geolocation=(self), payment=(), usb=(), bluetooth=(), serial=(), hid=(), browsing-topics=()",
   },
   { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },

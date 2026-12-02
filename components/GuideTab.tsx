@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  ChevronDown,
   BedDouble,
   Bus,
   Car,
@@ -41,6 +42,9 @@ import { weatherCategory, weatherForDay, type DayWeather, type LiveDay, type Liv
 import { todayIn } from "@/lib/dates";
 import { telE164 } from "@/lib/phone";
 import LinkCheck from "./LinkCheck";
+import FindPins from "./FindPins";
+import TripMap from "./TripMap";
+import { dayColor, dayStops, missingPins, tripStops } from "@/lib/mapPoints";
 import GuideEditor, { editGuide, isRedacted, itemList, type GuideTarget } from "./GuideEditor";
 import { Button, Card, cx, SectionTitle } from "./ui";
 
@@ -63,7 +67,7 @@ const deg = (n: number | null) => (n === null ? "–" : `${n}°`);
 
 /** Today's date (YYYY-MM-DD) in the trip's time zone. */
 
-type Section = "days" | "stays" | "prep";
+type Section = "days" | "map" | "stays" | "prep";
 
 const WX_ICON: Record<ReturnType<typeof weatherCategory>, LucideIcon> = {
   sun: Sun,
@@ -126,8 +130,11 @@ export default function GuideTab({
   unlocked,
   canEdit,
   onSave,
+  onRefresh,
 }: {
   tripId: string;
+  /** reload the guide (after map pins were added on the server) */
+  onRefresh?: () => void;
   guide: TripGuide;
   unlocked: boolean;
   canEdit: boolean;
@@ -226,12 +233,14 @@ export default function GuideTab({
               <Download className="h-3.5 w-3.5" /> {t("Download guide backup (.json)")}
             </Button>
             <LinkCheck tripId={tripId} />
+            <FindPins tripId={tripId} missing={missingPins(guide)} onDone={onRefresh} />
           </div>
         )}
-        <div className="grid grid-cols-3 gap-1 p-1.5" role="tablist" aria-label={t("Trip guide")}>
+        <div className="grid grid-cols-4 gap-1 p-1.5" role="tablist" aria-label={t("Trip guide")}>
           {(
             [
               ["days", "Itinerary"],
+              ["map", "Map"],
               ["stays", "Hotels"],
               ["prep", "Before you go"],
             ] as const
@@ -286,6 +295,8 @@ export default function GuideTab({
           />
         </>
       )}
+
+      {section === "map" && <WholeTripMap guide={guide} fmt={fmt} today={today} />}
 
       {section === "stays" && (
         <>
@@ -450,6 +461,8 @@ function DayView({
           ))}
         </div>
       )}
+
+      <DayMap day={day} stay={stay} />
 
       <Card className="divide-y divide-line">
         {day.items.map((it, i) => (
@@ -819,5 +832,99 @@ function MiniWeather({ w }: { w?: DayWeather }) {
       <Icon className="h-3 w-3" aria-hidden />
       {w.hi ?? "–"}°
     </span>
+  );
+}
+
+const DAYMAP_KEY = "tms:guide-daymap";
+
+/** The day's stops on a map (collapsible; the choice is remembered on this phone). */
+function DayMap({ day, stay }: { day: GuideDay; stay?: GuideStay }) {
+  const { t } = useT();
+  const stops = useMemo(() => dayStops(day, stay), [day, stay]);
+  const routes = useMemo(() => [{ color: dayColor(day.day), stops }], [day.day, stops]);
+  const [open, setOpen] = useState(true);
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(DAYMAP_KEY) === "closed") setOpen(false);
+    } catch {}
+  }, []);
+  if (stops.length === 0) return null;
+  const toggle = () => {
+    setOpen((o) => {
+      try {
+        localStorage.setItem(DAYMAP_KEY, o ? "closed" : "open");
+      } catch {}
+      return !o;
+    });
+  };
+  return (
+    <div className="mb-2">
+      <button onClick={toggle} className="mb-1.5 flex w-full items-center justify-between px-1 text-xs font-semibold text-ink-2" aria-expanded={open}>
+        <span className="flex items-center gap-1.5">
+          <MapPin className="h-3.5 w-3.5" /> {t("Map of the day ({n} stops)", { n: stops.filter((s) => !s.hotel).length })}
+        </span>
+        <ChevronDown className={cx("h-4 w-4 transition", open && "rotate-180")} />
+      </button>
+      {open && <TripMap routes={routes} height={240} />}
+    </div>
+  );
+}
+
+/** All days on one map, colour-coded, with a day filter. */
+function WholeTripMap({ guide, fmt, today }: { guide: TripGuide; fmt: Fmt; today: string }) {
+  const { t } = useT();
+  const all = useMemo(() => tripStops(guide), [guide]);
+  const [only, setOnly] = useState<number | null>(null);
+  const routes = useMemo(() => all.filter((r) => r.stops.length && (only === null || r.day === only)), [all, only]);
+  const total = all.reduce((a, r) => a + r.stops.length, 0);
+  return (
+    <div className="mt-3">
+      {total === 0 ? (
+        <Card className="p-5 text-center text-sm text-ink-2">
+          <MapPin className="mx-auto mb-2 h-6 w-6 text-ink-3" />
+          {t("No map pins yet.")} {t("Treasurer: Edit guide → Find map pins.")}
+        </Card>
+      ) : (
+        <>
+          <div className="-mx-3 mb-2 overflow-x-auto px-3 pb-1">
+            <div className="flex gap-1.5">
+              <button
+                onClick={() => setOnly(null)}
+                className={cx("shrink-0 rounded-full px-3 py-1 text-xs font-semibold ring-1", only === null ? "bg-ink text-white ring-ink" : "bg-surface text-ink-2 ring-line")}
+              >
+                {t("All days")}
+              </button>
+              {all.map((r) => {
+                const d = guide.days.find((x) => x.day === r.day)!;
+                return (
+                  <button
+                    key={r.day}
+                    disabled={!r.stops.length}
+                    onClick={() => setOnly(r.day)}
+                    className={cx(
+                      "flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 disabled:opacity-40",
+                      only === r.day ? "text-white" : "bg-surface text-ink-2 ring-line",
+                    )}
+                    style={only === r.day ? { background: r.color, borderColor: r.color } : undefined}
+                  >
+                    <i className="h-2 w-2 rounded-full" style={{ background: r.color }} />
+                    {t("Day {n}", { n: r.day })}
+                    {d.date === today && " •"}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <TripMap routes={routes} height={420} />
+          {only !== null && (
+            <p className="mt-2 px-1 text-xs text-ink-3">
+              {fmt(guide.days.find((d) => d.day === only)!.date, { weekday: "long", day: "numeric", month: "long" })} ·{" "}
+              {guide.days.find((d) => d.day === only)!.title}
+            </p>
+          )}
+          <p className="mt-2 px-1 text-[11px] text-ink-3">{t("Tap a pin for Google Maps and directions. Map data © OpenStreetMap contributors.")}</p>
+        </>
+      )}
+    </div>
   );
 }

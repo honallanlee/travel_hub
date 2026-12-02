@@ -312,6 +312,7 @@ export default function TripApp({
           {tab === "guide" && guide && (
             <GuideTab
               tripId={tripId}
+              onRefresh={loadGuide}
               guide={guide}
               unlocked={tr.unlocked}
               canEdit={canEdit}

@@ -212,6 +212,9 @@ export interface GuideItem {
   address?: string;
   /** Google Maps search text (place name + town) when there is no exact address */
   map?: string;
+  /** map pin; filled by "Find map pins" or pasted from a Google Maps link */
+  lat?: number;
+  lon?: number;
   phone?: string;
   links?: GuideLink[];
   /** alternatives shown under "or" */
@@ -258,6 +261,8 @@ export interface GuideStay {
   nights: string[]; // YYYY-MM-DD
   address?: string;
   map?: string;
+  lat?: number;
+  lon?: number;
   phone?: string;
   checkIn?: string;
   checkOut?: string;

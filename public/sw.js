@@ -4,14 +4,17 @@
  * - Pages: network first; if offline, the last copy of that page (or the home page).
  * - Next.js build files (/_next/static): cache first (their names change on every deploy).
  * - Icons and images: served from cache, refreshed in the background.
+ * - OpenStreetMap tiles: kept once seen (up to ~1,500), so maps of the trip still show with no signal.
  * - API calls are never cached here; the app keeps its own copy of each trip on the device
  *   and shows it read-only while offline.
  */
-const VERSION = "v1";
+const VERSION = "v2";
 const PAGES = `th-pages-${VERSION}`;
 const STATIC = `th-static-${VERSION}`;
 const ASSETS = `th-assets-${VERSION}`;
-const KEEP = [PAGES, STATIC, ASSETS];
+const TILES = `th-tiles-${VERSION}`;
+const KEEP = [PAGES, STATIC, ASSETS, TILES];
+const MAX_TILES = 1500; // roughly 20–40 MB of map images
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -89,10 +92,27 @@ async function staleWhileRevalidate(request) {
   return hit || refresh;
 }
 
+async function tile(request) {
+  const cache = await caches.open(TILES);
+  const hit = await cache.match(request);
+  if (hit) return hit;
+  const res = await fetch(request);
+  // Only real (CORS) responses: opaque ones count as several MB each against the phone's storage.
+  if (res.ok && res.type !== "opaque") {
+    await cache.put(request, res.clone());
+    if (Math.random() < 0.05) {
+      const keys = await cache.keys();
+      if (keys.length > MAX_TILES) await Promise.all(keys.slice(0, keys.length - MAX_TILES).map((k) => cache.delete(k)));
+    }
+  }
+  return res;
+}
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
+  if (url.hostname === "tile.openstreetmap.org") return event.respondWith(tile(request));
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/")) return;
   // Next.js client-side navigation data; let the app handle failures itself.

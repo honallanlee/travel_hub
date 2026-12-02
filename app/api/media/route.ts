@@ -3,6 +3,7 @@ import { MAX_MEDIA_BYTES, uploadMedia } from "@/lib/repo";
 import { isTreasurer } from "@/lib/auth";
 import { allowRequest } from "@/lib/rateLimit";
 import { uuid, uuidOrNull } from "@/lib/validation";
+import { requireTripAccess } from "@/lib/tripAccess";
 
 export const runtime = "nodejs";
 
@@ -31,6 +32,8 @@ export const POST = publicRoute(async (req: Request) => {
   const mime = sniff(data);
   if (!mime) return errorJson("Only JPEG, PNG or WebP images are allowed", 415);
 
+  // Locked trips: only people who have unlocked it can add photos.
+  await requireTripAccess(uuid(form.get("trip_id"), "trip_id"));
   const k = form.get("kind");
   const kind = k === "avatar" ? "avatar" : k === "receipt" ? "receipt" : "photo";
   // Receipts belong to expenses, which only the Treasurer can log.

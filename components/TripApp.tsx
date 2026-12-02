@@ -39,6 +39,7 @@ import PeopleModal from "./PeopleModal";
 import PhotosTab from "./PhotosTab";
 import PlannerTab from "./PlannerTab";
 import TransactionModal, { type TxModalState, type TxPrefill } from "./TransactionModal";
+import TripLock, { forgetTripOnDevice } from "./TripLock";
 import TripMenu from "./TripMenu";
 import { cx, Toast } from "./ui";
 import UnlockModal from "./UnlockModal";
@@ -76,6 +77,7 @@ export default function TripApp({
   const [bundle, setBundle] = useState<LoadedBundle | null>(initialBundle ?? null);
   const [offline, setOffline] = useState<Offline>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [locked, setLocked] = useState(false);
   /** showing the saved copy while the latest version loads (editing waits until it arrives) */
   const [refreshing, setRefreshing] = useState(false);
   const [tab, setTab] = useState<Tab>("feed");
@@ -134,6 +136,13 @@ export default function TripApp({
         localStorage.setItem(cacheKey(tripId), JSON.stringify({ savedAt: new Date().toISOString(), bundle: fresh }));
       } catch {}
     } catch (e) {
+      if (e instanceof ApiError && e.status === 403) {
+        // Locked trip and this device has no access (or it was revoked): forget the saved copy.
+        forgetTripOnDevice(tripId);
+        setBundle(null);
+        setLocked(true);
+        return;
+      }
       const notFound = e instanceof ApiError && e.status === 404;
       let cached: { savedAt: string; bundle: LoadedBundle } | null = null;
       try {
@@ -205,6 +214,7 @@ export default function TripApp({
   };
   const openEdit = (tx: Transaction) => canEdit && setTxModal({ mode: "edit", tx });
 
+  if (locked) return <TripLock tripId={tripId} />;
   if (loadErr && !bundle) {
     return (
       <main className="mx-auto max-w-md p-6 text-center">
@@ -390,6 +400,7 @@ export default function TripApp({
             bundle={bundle}
             guide={guide}
             unlocked={canEdit}
+            treasurer={tr.unlocked}
             onClose={() => setShowMenu(false)}
             onManage={() => {
               setShowMenu(false);

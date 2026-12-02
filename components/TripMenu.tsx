@@ -8,12 +8,14 @@ import { useT } from "@/lib/i18n";
 import type { TripBundle, TripGuide } from "@/lib/types";
 import { useDisplay } from "./DisplayCurrency";
 import ImportBackup from "./ImportBackup";
+import LockSettings from "./LockSettings";
 import { Button, cx, Modal, SectionTitle } from "./ui";
 
 export default function TripMenu({
   bundle,
   guide,
   unlocked,
+  treasurer = false,
   onClose,
   onManage,
   onToast,
@@ -21,6 +23,7 @@ export default function TripMenu({
   bundle: TripBundle;
   guide?: TripGuide | null;
   unlocked: boolean;
+  treasurer?: boolean;
   onClose: () => void;
   onManage: () => void;
   onToast: (msg: string) => void;
@@ -115,6 +118,8 @@ export default function TripMenu({
           </Button>
         </>
       )}
+
+      <LockSettings trip={bundle.trip} treasurer={treasurer} onToast={onToast} />
     </Modal>
   );
 }

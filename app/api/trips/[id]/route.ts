@@ -1,11 +1,13 @@
 import { getStore } from "@/lib/db/store";
 import { json, publicRoute, readJson, treasurerRoute, type IdCtx } from "@/lib/http";
 import { deleteTrip, getTripBundle, updateTrip } from "@/lib/repo";
+import { requireTripAccess } from "@/lib/tripAccess";
 
 export const dynamic = "force-dynamic";
 
 export const GET = publicRoute(async (_req: Request, { params }: IdCtx) => {
   const { id } = await params;
+  await requireTripAccess(id);
   return json({ ...(await getTripBundle(id)), storage: getStore().kind });
 });
 

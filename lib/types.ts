@@ -37,6 +37,12 @@ export interface Trip {
   name: string;
   base_currency: string;
   created_at?: string;
+  /** locked trips are only shown after the group passcode or a passkey (or in Treasurer Mode) */
+  locked?: boolean;
+  /** set on locked trips in the trip list when this visitor hasn't unlocked them (name is hidden) */
+  hidden?: boolean;
+  /** passkeys saved for this trip (count only) */
+  passkeys?: number;
 }
 
 export interface MiniGroup {

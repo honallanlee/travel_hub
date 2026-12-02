@@ -38,6 +38,11 @@ self.addEventListener("activate", (event) => {
 // The page sends the files it already loaded (before this worker was active) so they work offline too.
 self.addEventListener("message", (event) => {
   const data = event.data || {};
+  // A locked trip was locked again on this device: drop its saved page.
+  if (data.type === "forget" && Array.isArray(data.pages)) {
+    event.waitUntil(caches.open(PAGES).then((c) => Promise.all(data.pages.map((p) => c.delete(p)))));
+    return;
+  }
   if (data.type !== "precache" || !Array.isArray(data.urls)) return;
   event.waitUntil(
     Promise.all(

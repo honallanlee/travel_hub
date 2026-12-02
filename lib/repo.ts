@@ -18,15 +18,30 @@ const n = (x: unknown) => Number(x ?? 0);
 // Trips
 // ---------------------------------------------------------------------------
 
-export async function listTrips(): Promise<Trip[]> {
-  const trips = await db().select<Trip>("trips");
+/** Trip as stored, including the passcode hash: server-only, never send to a browser. */
+export type TripRow = Trip & { lock_hash?: string | null; lock_version?: number | null };
+
+/** Strip lock secrets before a trip leaves the server. */
+export const publicTrip = ({ lock_hash: _h, lock_version: _v, ...t }: TripRow): Trip => ({ ...t, locked: !!t.locked });
+
+export async function listTripRows(): Promise<TripRow[]> {
+  const trips = await db().select<TripRow>("trips");
   return trips.sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
 }
 
-export async function getTrip(id: string): Promise<Trip> {
-  const [trip] = await db().select<Trip>("trips", { id });
+export async function listTrips(): Promise<Trip[]> {
+  return (await listTripRows()).map(publicTrip);
+}
+
+export async function getTripRow(id: string): Promise<TripRow> {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new NotFoundError("Trip not found");
+  const [trip] = await db().select<TripRow>("trips", { id });
   if (!trip) throw new NotFoundError("Trip not found");
   return trip;
+}
+
+export async function getTrip(id: string): Promise<Trip> {
+  return publicTrip(await getTripRow(id));
 }
 
 export async function getTripBundle(id: string): Promise<TripBundle> {
@@ -71,10 +86,10 @@ export async function getTripBundle(id: string): Promise<TripBundle> {
 
 export async function createTrip(body: unknown): Promise<Trip> {
   const o = v.obj(body);
-  const [trip] = await db().insert<Trip>("trips", [
+  const [trip] = await db().insert<TripRow>("trips", [
     { name: v.str(o.name, "name", { max: 120 }), base_currency: v.currency(o.base_currency ?? "JPY", "base_currency") },
   ]);
-  return trip;
+  return publicTrip(trip);
 }
 
 export async function updateTrip(id: string, body: unknown): Promise<Trip> {
@@ -82,9 +97,9 @@ export async function updateTrip(id: string, body: unknown): Promise<Trip> {
   const patch: Record<string, unknown> = {};
   if (o.name !== undefined) patch.name = v.str(o.name, "name", { max: 120 });
   if (o.base_currency !== undefined) patch.base_currency = v.currency(o.base_currency, "base_currency");
-  const t = await db().update<Trip>("trips", id, patch);
+  const t = await db().update<TripRow>("trips", id, patch);
   if (!t) throw new NotFoundError("Trip not found");
-  return t;
+  return publicTrip(t);
 }
 
 export async function deleteTrip(id: string) {

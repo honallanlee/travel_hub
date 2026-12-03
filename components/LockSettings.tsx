@@ -1,11 +1,10 @@
 "use client";
-import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
 import { Fingerprint, KeyRound, LoaderCircle, Lock, LockOpen, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/client";
 import { useT } from "@/lib/i18n";
 import type { Trip } from "@/lib/types";
-import { deviceLabel, forgetTripOnDevice, savePasskey } from "./TripLock";
+import { browserSupportsWebAuthn, deviceLabel, forgetTripOnDevice, savePasskey } from "./TripLock";
 import { Button, cx, inputCls, SectionTitle } from "./ui";
 
 interface LockInfo {

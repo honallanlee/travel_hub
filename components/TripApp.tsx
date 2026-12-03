@@ -22,28 +22,55 @@ import {
   Target,
   X,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/client";
 import { useT } from "@/lib/i18n";
 import { computeLedger } from "@/lib/settlement";
 import type { Transaction, TripBundle, TripGuide, TxType } from "@/lib/types";
-import AnalyticsTab from "./AnalyticsTab";
 import { cacheThisPage } from "./ServiceWorker";
 import InstallHint from "./InstallHint";
 import BalancesTab from "./BalancesTab";
 import { DisplayCurrencyChip, DisplayCurrencyProvider, useDisplay } from "./DisplayCurrency";
 import FeedTab from "./FeedTab";
 import GuideTab from "./GuideTab";
-import PeopleModal from "./PeopleModal";
-import PhotosTab from "./PhotosTab";
-import PlannerTab from "./PlannerTab";
-import TransactionModal, { type TxModalState, type TxPrefill } from "./TransactionModal";
+import type { TxModalState, TxPrefill } from "./TransactionModal";
 import TripLock, { forgetTripOnDevice } from "./TripLock";
-import TripMenu from "./TripMenu";
 import { cx, Toast } from "./ui";
 import UnlockModal from "./UnlockModal";
 import { useTreasurer } from "./useTreasurer";
+
+/*
+ * Tabs and dialogs that aren't on the first screen load on demand, so the trip opens faster
+ * on a weak signal. Once the page has loaded they're fetched in the background (see
+ * preloadRest), so the service worker has them for offline use too.
+ */
+const TabLoading = () => (
+  <div className="grid place-items-center py-16 text-ink-3" role="status" aria-live="polite">
+    <span className="h-6 w-6 animate-spin rounded-full border-2 border-current border-t-transparent" />
+  </div>
+);
+const loadAnalytics = () => import("./AnalyticsTab");
+const loadPlanner = () => import("./PlannerTab");
+const loadPhotos = () => import("./PhotosTab");
+const loadTxModal = () => import("./TransactionModal");
+const loadPeople = () => import("./PeopleModal");
+const loadMenu = () => import("./TripMenu");
+const AnalyticsTab = dynamic(loadAnalytics, { loading: TabLoading });
+const PlannerTab = dynamic(loadPlanner, { loading: TabLoading });
+const PhotosTab = dynamic(loadPhotos, { loading: TabLoading });
+const TransactionModal = dynamic(loadTxModal);
+const PeopleModal = dynamic(loadPeople);
+const TripMenu = dynamic(loadMenu);
+function preloadRest() {
+  const go = () =>
+    Promise.allSettled([loadAnalytics, loadPlanner, loadPhotos, loadTxModal, loadPeople, loadMenu].map((f) => f()))
+      // Hand the new files to the service worker too (it may not have been in control yet).
+      .then(() => cacheThisPage());
+  if ("requestIdleCallback" in window) window.requestIdleCallback(go, { timeout: 4000 });
+  else setTimeout(go, 2000);
+}
 
 type Tab = "feed" | "balances" | "photos" | "analytics" | "planner" | "guide";
 const TABS: { id: Tab; label: string; icon: typeof Receipt }[] = [
@@ -203,6 +230,10 @@ export default function TripApp({
       if (saved && TABS.some((x) => x.id === saved)) setTab(saved);
     } catch {}
   }, [reload]);
+
+  useEffect(() => {
+    preloadRest();
+  }, []);
 
   const selectTab = (id: Tab) => {
     setTab(id);

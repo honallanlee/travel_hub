@@ -1,5 +1,5 @@
 "use client";
-import { browserSupportsWebAuthn, startAuthentication, startRegistration } from "@simplewebauthn/browser";
+import type { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { ArrowLeft, Fingerprint, KeyRound, LoaderCircle, Lock } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -10,6 +10,7 @@ import { Button, Card, inputCls } from "./ui";
 /** Unlock this device with a passkey (Face ID / Touch ID / fingerprint). Returns true on success. */
 export async function unlockWithPasskey(tripId: string): Promise<boolean> {
   const optionsJSON = await api<Parameters<typeof startAuthentication>[0]["optionsJSON"]>(`/api/trips/${tripId}/passkeys`, "POST", { action: "auth-options" });
+  const { startAuthentication } = await import("@simplewebauthn/browser");
   const response = await startAuthentication({ optionsJSON });
   await api(`/api/trips/${tripId}/passkeys`, "POST", { action: "auth", response });
   return true;
@@ -18,6 +19,7 @@ export async function unlockWithPasskey(tripId: string): Promise<boolean> {
 /** Save a passkey for this trip on this device (the trip must already be unlocked here). */
 export async function savePasskey(tripId: string, label: string): Promise<void> {
   const optionsJSON = await api<Parameters<typeof startRegistration>[0]["optionsJSON"]>(`/api/trips/${tripId}/passkeys`, "POST", { action: "register-options" });
+  const { startRegistration } = await import("@simplewebauthn/browser");
   const response = await startRegistration({ optionsJSON });
   await api(`/api/trips/${tripId}/passkeys`, "POST", { action: "register", response, label });
 }
@@ -32,6 +34,9 @@ export function forgetTripOnDevice(tripId: string) {
     navigator.serviceWorker?.controller?.postMessage({ type: "forget", pages: [`/trips/${tripId}`] });
   } catch {}
 }
+
+/** Same check as the passkey library, without loading it. */
+export const browserSupportsWebAuthn = () => typeof window !== "undefined" && typeof window.PublicKeyCredential === "function";
 
 export const deviceLabel = () => {
   const ua = navigator.userAgent;

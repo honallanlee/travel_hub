@@ -44,6 +44,7 @@ import { countryCodeForTimezone, telE164 } from "@/lib/phone";
 import LinkCheck from "./LinkCheck";
 import FindPins from "./FindPins";
 import TripMap, { MapLegend } from "./TripMap";
+import { useDesktop } from "@/lib/useDesktop";
 import { dayColor, dayStops, hasDayMap, mapsSearchUrl, missingPins, tripStops, type MapStop } from "@/lib/mapPoints";
 import GuideEditor, { editGuide, isRedacted, itemList, type GuideTarget } from "./GuideEditor";
 import { Button, Card, cx, SectionTitle } from "./ui";
@@ -313,7 +314,7 @@ export default function GuideTab({
           >
             {t("Hotels")}
           </SectionTitle>
-          <div className="space-y-2">
+          <div className="space-y-2 lg:grid lg:grid-cols-2 lg:items-start lg:gap-3 lg:space-y-0">
             {guide.stays.map((s, i) => (
               <StayCard
                 key={s.key}
@@ -452,9 +453,24 @@ function DayView({
     return m;
   }, [day, stay, lastNight]);
   const forecast = weatherForDay(weather, live, day.date, day.weatherPlaces ?? []);
+  const desktop = useDesktop();
+  const side = (
+    <>
+      {forecast.length > 0 && (
+        <div className="mb-2 grid gap-1.5">
+          {forecast.map((w) => (
+            <WeatherCard key={w.place} w={w} />
+          ))}
+        </div>
+      )}
+      <DayMap day={day} stay={stay} lastNight={lastNight} desktop={desktop} />
+    </>
+  );
 
   return (
-    <>
+    // Desktop: the day's plan on the left; weather and the map stay in view on the right.
+    <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start lg:gap-6 xl:grid-cols-[minmax(0,1fr)_30rem]">
+    <div>
       <div className="mb-2 mt-4 flex items-start justify-between gap-2 px-1">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-ink-3">
@@ -466,15 +482,7 @@ function DayView({
         {ctx && <SmallEdit onClick={() => ctx.open({ kind: "day", index: dayIndex })} />}
       </div>
 
-      {forecast.length > 0 && (
-        <div className="mb-2 grid gap-1.5">
-          {forecast.map((w) => (
-            <WeatherCard key={w.place} w={w} />
-          ))}
-        </div>
-      )}
-
-      <DayMap day={day} stay={stay} lastNight={lastNight} />
+      {!desktop && side}
 
       <Card className="divide-y divide-line">
         {day.items.map((it, i) => (
@@ -501,7 +509,9 @@ function DayView({
       ) : (
         <p className="mt-3 px-1 text-xs text-ink-3">{t("No hotel tonight")}</p>
       )}
-    </>
+    </div>
+    {desktop && <aside className="lg:sticky lg:top-24 lg:mt-4">{side}</aside>}
+    </div>
   );
 }
 
@@ -870,11 +880,13 @@ function MiniWeather({ w }: { w?: DayWeather }) {
 const DAYMAP_KEY = "tms:guide-daymap";
 
 /** The day's stops on a map (collapsible; the choice is remembered on this phone). */
-function DayMap({ day, stay, lastNight }: { day: GuideDay; stay?: GuideStay; lastNight?: GuideStay }) {
+function DayMap({ day, stay, lastNight, desktop = false }: { day: GuideDay; stay?: GuideStay; lastNight?: GuideStay; desktop?: boolean }) {
   const { t } = useT();
   const stops = useMemo(() => dayStops(day, stay, lastNight), [day, stay, lastNight]);
   const routes = useMemo(() => [{ color: dayColor(day.day), stops }], [day.day, stops]);
-  const [open, setOpen] = useState(true);
+  const [openPref, setOpen] = useState(true);
+  // On desktop the map has its own column, so it is always shown.
+  const open = desktop || openPref;
   useEffect(() => {
     try {
       if (localStorage.getItem(DAYMAP_KEY) === "closed") setOpen(false);
@@ -900,15 +912,21 @@ function DayMap({ day, stay, lastNight }: { day: GuideDay; stay?: GuideStay; las
   };
   return (
     <div className="mb-2">
-      <button onClick={toggle} className="mb-1.5 flex w-full items-center justify-between px-1 text-xs font-semibold text-ink-2" aria-expanded={open}>
-        <span className="flex items-center gap-1.5">
+      {desktop ? (
+        <p className="mb-1.5 flex items-center gap-1.5 px-1 text-xs font-semibold text-ink-2">
           <MapPin className="h-3.5 w-3.5" /> {t("Map of the day ({n} stops)", { n: places })}
-        </span>
-        <ChevronDown className={cx("h-4 w-4 transition", open && "rotate-180")} />
-      </button>
+        </p>
+      ) : (
+        <button onClick={toggle} className="mb-1.5 flex w-full items-center justify-between px-1 text-xs font-semibold text-ink-2" aria-expanded={open}>
+          <span className="flex items-center gap-1.5">
+            <MapPin className="h-3.5 w-3.5" /> {t("Map of the day ({n} stops)", { n: places })}
+          </span>
+          <ChevronDown className={cx("h-4 w-4 transition", open && "rotate-180")} />
+        </button>
+      )}
       {open && (
         <>
-          <TripMap routes={routes} height={300} />
+          <TripMap routes={routes} height={desktop ? 520 : 300} />
           <MapLegend color={dayColor(day.day)} />
         </>
       )}
@@ -923,6 +941,7 @@ function WholeTripMap({ guide, fmt, today }: { guide: TripGuide; fmt: Fmt; today
   const [only, setOnly] = useState<number | null>(null);
   const routes = useMemo(() => all.filter((r) => r.stops.length && (only === null || r.day === only)), [all, only]);
   const total = all.reduce((a, r) => a + r.stops.length, 0);
+  const desktop = useDesktop();
   return (
     <div className="mt-3">
       {total === 0 ? (
@@ -962,7 +981,7 @@ function WholeTripMap({ guide, fmt, today }: { guide: TripGuide; fmt: Fmt; today
               })}
             </div>
           </div>
-          <TripMap routes={routes} height={420} />
+          <TripMap key={desktop ? "wide" : "narrow"} routes={routes} height={desktop ? 640 : 420} />
           <MapLegend color={only ? dayColor(only) : "#334155"} />
           {all.some((r) => !hasDayMap(r.stops)) && (
             <p className="mt-1 px-1 text-[11px] text-ink-3">

@@ -76,7 +76,7 @@ function SpendCharts({ bundle }: { bundle: TripBundle }) {
 
   return (
     <div>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
         <Stat label={t("Total trip cost")} value={d.fmt(m.total)} />
         <Stat label={t("Average per day")} value={d.fmt(m.avgDaily)} sub={t(m.days === 1 ? "over {n} day" : "over {n} days", { n: m.days })} />
         <Stat label={t("Average per person")} value={d.fmt(m.perPerson)} sub={t("{n} travellers", { n: bundle.participants.length })} />
@@ -100,6 +100,9 @@ function SpendCharts({ bundle }: { bundle: TripBundle }) {
         </Card>
       </div>
 
+      {/* Desktop: category breakdown and trend side by side */}
+      <div className="lg:grid lg:grid-cols-2 lg:items-start lg:gap-6">
+      <div>
       <SectionTitle
         action={
           <button className="text-xs font-medium text-brand" onClick={() => setShowTable((s) => !s)}>
@@ -146,6 +149,8 @@ function SpendCharts({ bundle }: { bundle: TripBundle }) {
         )}
       </Card>
 
+      </div>
+      <div>
       <SectionTitle>{t("Spend trend")}</SectionTitle>
       <Card className="p-3">
         <div className="mb-2 inline-flex rounded-lg bg-stone-100 p-0.5 text-xs font-medium">
@@ -155,7 +160,7 @@ function SpendCharts({ bundle }: { bundle: TripBundle }) {
             </button>
           ))}
         </div>
-        <div className="h-52">
+        <div className="h-52 lg:h-72">
           <ResponsiveContainer width="100%" height="100%">
             {trend === "daily" ? (
               <BarChart data={series} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
@@ -192,6 +197,8 @@ function SpendCharts({ bundle }: { bundle: TripBundle }) {
           </ResponsiveContainer>
         </div>
       </Card>
+      </div>
+      </div>
     </div>
   );
 }

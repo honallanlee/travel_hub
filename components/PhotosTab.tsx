@@ -140,7 +140,7 @@ export default function PhotosTab({ bundle, unlocked, offline, run }: { bundle: 
       {bundle.photos.length === 0 ? (
         <Card className="p-6 text-center text-sm text-ink-2">{t("No photos yet — share the trip's best moments.")}</Card>
       ) : (
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8">
           {bundle.photos.map((m) => (
             <button key={m.id} onClick={() => setViewing(m)} className="relative aspect-square overflow-hidden rounded-xl bg-stone-200" aria-label={m.caption ?? t("Photo")}>
               {/* eslint-disable-next-line @next/next/no-img-element */}

@@ -104,7 +104,7 @@ export default function TripTotals({
       >
         {t("Trip total per person")}
       </SectionTitle>
-      <div className="space-y-2">
+      <div className="space-y-2 lg:grid lg:grid-cols-2 lg:items-start lg:gap-2 lg:space-y-0">
         {view === "person" || !hasFamilies
           ? [...totals.people].sort((a, b) => (a.group_name ?? a.name).localeCompare(b.group_name ?? b.name) || a.name.localeCompare(b.name)).map((p) => (
               <PersonCard key={p.participant_id} p={p} bundle={bundle} />

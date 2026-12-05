@@ -98,7 +98,7 @@ export default function BalancesTab({
   return (
     <div>
       {hasFamilies && (
-        <div className="mb-1 grid grid-cols-2 gap-1 rounded-xl bg-stone-200/70 p-1" role="radiogroup" aria-label={t("Settle up by")}>
+        <div className="mb-1 grid grid-cols-2 gap-1 rounded-xl bg-stone-200/70 p-1 lg:max-w-sm" role="radiogroup" aria-label={t("Settle up by")}>
           {(
             [
               ["family", t("By family")],
@@ -117,6 +117,9 @@ export default function BalancesTab({
           ))}
         </div>
       )}
+      {/* Desktop: balances on the left, the settlement plan on the right */}
+      <div className="lg:grid lg:grid-cols-2 lg:items-start lg:gap-6">
+      <div>
       <SectionTitle>{byPerson ? t("Travellers") : t("Families & travellers")}</SectionTitle>
       {sorted.length === 0 && <Card className="p-6 text-center text-sm text-ink-2">{t("No travellers yet.")}</Card>}
       <div className="space-y-2">
@@ -140,6 +143,8 @@ export default function BalancesTab({
         )}
       </div>
 
+      </div>
+      <div className="lg:sticky lg:top-24">
       <SectionTitle>{t("Settlement plan")}</SectionTitle>
       <Card className="overflow-hidden">
         {ledger.transfers.length === 0 ? (
@@ -191,6 +196,8 @@ export default function BalancesTab({
           ? t("Payments are minimised by pairing the biggest debtor with the biggest creditor. Everyone settles on their own.")
           : t("Payments are minimised by pairing the biggest debtor with the biggest creditor. Family members are settled as one unit; open a family above to see who pays or keeps what inside the family.")}
       </p>
+      </div>
+      </div>
     </div>
   );
 }

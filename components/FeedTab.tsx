@@ -38,8 +38,12 @@ export default function FeedTab({
   }, [bundle.transactions]);
 
   return (
-    <div>
-      <CashWalletCard ledger={ledger} currency={cur} treasurer={ledger.treasurerName} />
+    // Desktop: the kitty card stays in view on the left while the transactions scroll on the right.
+    <div className="lg:grid lg:grid-cols-[20rem_minmax(0,1fr)] lg:items-start lg:gap-6 xl:grid-cols-[22rem_minmax(0,1fr)]">
+      <div className="lg:sticky lg:top-24">
+        <CashWalletCard ledger={ledger} currency={cur} treasurer={ledger.treasurerName} />
+      </div>
+      <div className="lg:[&>*:first-child]:mt-0 lg:[&>section:first-child>div:first-child]:mt-0">
 
       {bundle.participants.length === 0 && (
         <Card className="mt-4 p-5 text-center">
@@ -83,6 +87,7 @@ export default function FeedTab({
           </section>
         );
       })}
+      </div>
     </div>
   );
 }

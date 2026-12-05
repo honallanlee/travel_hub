@@ -19,7 +19,7 @@ export default function PlannerTab({ bundle, unlocked, run }: { bundle: TripBund
   const unusedCats = CATEGORIES.filter((c) => !rows.some((r) => r.category === c));
 
   return (
-    <div>
+    <div className="lg:mx-auto lg:max-w-3xl">
       <Card className="p-4">
         <div className="flex items-end justify-between">
           <div>

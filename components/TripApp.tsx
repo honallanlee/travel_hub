@@ -16,6 +16,7 @@ import {
   LockOpen,
   LoaderCircle,
   Menu,
+  Plane,
   Plus,
   Receipt,
   Scale,
@@ -294,14 +295,15 @@ export default function TripApp({
 
   return (
     <DisplayCurrencyProvider base={cur} tripId={bundle.trip.id}>
-      <div className="mx-auto min-h-dvh max-w-md pb-28">
-        <header className="sticky top-0 z-30 border-b border-line bg-bg/90 px-3 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] backdrop-blur">
-          <div className="flex items-center gap-1.5">
-            <Link href="/" className="rounded-full p-2 text-ink-2 hover:bg-stone-200" aria-label={t("All trips")}>
+      {/* Phones: one column with a bottom tab bar. Desktop (lg+): a left sidebar and wide content. */}
+      <div className="mx-auto min-h-dvh max-w-md pb-28 lg:max-w-none lg:pb-12 lg:pl-60">
+        <header className="sticky top-0 z-30 border-b border-line bg-bg/90 px-3 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] backdrop-blur lg:px-0 lg:py-3">
+          <div className="flex items-center gap-1.5 lg:mx-auto lg:max-w-6xl lg:gap-3 lg:px-8">
+            <Link href="/" className="rounded-full p-2 text-ink-2 hover:bg-stone-200 lg:hidden" aria-label={t("All trips")}>
               <ArrowLeft className="h-5 w-5" />
             </Link>
             <div className="min-w-0 flex-1">
-              <h1 className="line-clamp-2 break-words text-[15px] font-bold leading-snug" title={bundle.trip.name}>
+              <h1 className="line-clamp-2 break-words text-[15px] font-bold leading-snug lg:text-xl" title={bundle.trip.name}>
                 {bundle.trip.name}
               </h1>
               <div className="flex items-center gap-1.5 text-xs text-ink-3">
@@ -326,6 +328,7 @@ export default function TripApp({
           </div>
         </header>
 
+        <div className="lg:mx-auto lg:max-w-6xl lg:px-5">
         {offline && (
           <div className="mx-3 mt-3 flex gap-2 rounded-xl bg-red-50 p-2.5 text-xs text-red-900 ring-1 ring-red-200">
             <CloudOff className="h-4 w-4 shrink-0" />
@@ -347,7 +350,7 @@ export default function TripApp({
         <ConversionNote />
         <InstallHint />
 
-        <main className="px-3 pt-4">
+        <main className="px-3 pt-4 lg:pt-6">
           {tab === "feed" && (
             <FeedTab
               bundle={bundle}
@@ -391,10 +394,11 @@ export default function TripApp({
           )}
           {tab === "guide" && !guide && <PlannerTab bundle={bundle} unlocked={canEdit} run={run} />}
         </main>
+        </div>
 
         {/* Floating add button (Treasurer Mode) — hidden on the Guide tab, where it would cover the edit controls */}
         {canEdit && tab !== "guide" && (
-          <div className="fixed bottom-20 right-[max(1rem,calc(50vw-14rem+1rem))] z-40 flex flex-col items-end gap-2">
+          <div className="fixed bottom-20 right-[max(1rem,calc(50vw-14rem+1rem))] z-40 flex flex-col items-end gap-2 lg:bottom-8 lg:right-8">
             {fabOpen && (
               <div className="mb-1 flex flex-col items-end gap-2">
                 <FabItem icon={Receipt} label={t("Log Expense")} onClick={() => openNew("CASH_EXPENSE")} />
@@ -430,16 +434,28 @@ export default function TripApp({
           </div>
         )}
 
-        <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
-          <div className={cx("mx-auto grid max-w-md", visibleTabs.length === 6 ? "grid-cols-6" : "grid-cols-5")}>
+        <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:inset-y-0 lg:right-auto lg:flex lg:w-60 lg:flex-col lg:border-r lg:border-t-0 lg:pb-0">
+          {/* Desktop sidebar header */}
+          <Link href="/" className="hidden items-center gap-2.5 px-5 pb-4 pt-5 lg:flex" aria-label={t("All trips")}>
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand text-white">
+              <Plane className="h-5 w-5" />
+            </span>
+            <span>
+              <span className="block font-bold leading-tight">Travel Hub</span>
+              <span className="flex items-center gap-1 text-xs text-ink-3">
+                <ArrowLeft className="h-3 w-3" /> {t("All trips")}
+              </span>
+            </span>
+          </Link>
+          <div className={cx("mx-auto grid max-w-md lg:mx-0 lg:flex lg:max-w-none lg:flex-col lg:gap-1 lg:px-3", visibleTabs.length === 6 ? "grid-cols-6" : "grid-cols-5")}>
             {visibleTabs.map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
                 onClick={() => selectTab(id)}
                 className={cx(
-                  "flex min-w-0 flex-col items-center gap-0.5 py-2.5 font-medium",
+                  "flex min-w-0 flex-col items-center gap-0.5 py-2.5 font-medium lg:flex-row lg:gap-3 lg:rounded-xl lg:px-3 lg:text-sm",
                   visibleTabs.length === 6 ? "text-[10px]" : "text-[11px]",
-                  tab === id ? "text-brand" : "text-ink-3",
+                  tab === id ? "text-brand lg:bg-teal-50" : "text-ink-3 lg:hover:bg-stone-100 lg:hover:text-ink",
                 )}
                 aria-current={tab === id ? "page" : undefined}
               >

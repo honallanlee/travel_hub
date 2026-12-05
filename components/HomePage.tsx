@@ -83,7 +83,7 @@ export default function Home({ initial }: { initial?: { trips: Trip[]; storage: 
   };
 
   return (
-    <main className="mx-auto min-h-dvh max-w-md px-4 pb-16 pt-[max(1rem,env(safe-area-inset-top))]">
+    <main className="mx-auto min-h-dvh max-w-md px-4 pb-16 pt-[max(1rem,env(safe-area-inset-top))] lg:max-w-5xl lg:px-8 lg:pt-6">
       <header className="flex items-center justify-between gap-2 py-3">
         <div className="flex items-center gap-2">
           <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand text-white">
@@ -115,8 +115,11 @@ export default function Home({ initial }: { initial?: { trips: Trip[]; storage: 
       )}
       {err && <p className="mb-4 rounded-xl bg-red-50 p-3 text-sm text-neg">{err}</p>}
 
-      <Card className="mb-2 p-4">
-        <p className="text-sm leading-relaxed text-ink-2">
+      {/* Desktop: introduction on the left, trips on the right */}
+      <div className="lg:mt-4 lg:grid lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:items-start lg:gap-8">
+      <div className="lg:sticky lg:top-6">
+      <Card className="mb-2 p-4 lg:p-6">
+        <p className="text-sm leading-relaxed text-ink-2 lg:text-base">
           {t("Travel Hub keeps everything for your group trip in one place — share the trip link and everyone can follow along on their phone.")}
         </p>
         <ul className="mt-3 grid grid-cols-2 gap-2 text-xs">
@@ -135,6 +138,8 @@ export default function Home({ initial }: { initial?: { trips: Trip[]; storage: 
           ))}
         </ul>
       </Card>
+      </div>
+      <div className="lg:[&>*:first-child]:mt-0">
 
       <SectionTitle>{t("Trips")}</SectionTitle>
       {trips === null ? (
@@ -202,6 +207,9 @@ export default function Home({ initial }: { initial?: { trips: Trip[]; storage: 
           <p className="mt-2 px-1 text-xs text-ink-3">{t("Restoring creates a new copy of the trip; nothing is overwritten.")}</p>
         </>
       )}
+
+      </div>
+      </div>
 
       <footer className="mt-10 space-y-1 border-t border-line pt-4 text-center text-xs text-ink-3">
         <p>{t("Travel Hub · made for family trips")}</p>

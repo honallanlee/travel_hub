@@ -20,6 +20,9 @@ import {
   Info,
   Lock,
   MapPin,
+  Navigation,
+  Radio,
+  ListOrdered,
   Pencil,
   Phone,
   Plane,
@@ -33,13 +36,15 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "@/lib/client";
 import { downloadFile } from "@/lib/client";
 import { useT } from "@/lib/i18n";
-import type { GuideDay, GuideItem, GuideItemKind, GuideLink, GuideStay, GuideWeather, TripGuide } from "@/lib/types";
+import type { GuideDay, GuideItem, GuideItemKind, GuideLink, GuideStay, GuideWeather, Participant, TripGuide } from "@/lib/types";
+import { isFor, parseWho } from "@/lib/who";
 import { weatherCategory, weatherForDay, type DayWeather, type LiveDay, type LiveWeather } from "@/lib/weather";
 import { todayIn } from "@/lib/dates";
+import { directionsTo, hhmm, nowAndNext, type NowNext, type PlanEntry } from "@/lib/nowNext";
 import { countryCodeForTimezone, telE164 } from "@/lib/phone";
 import LinkCheck from "./LinkCheck";
 import FindPins from "./FindPins";
@@ -47,7 +52,11 @@ import TripMap, { MapLegend } from "./TripMap";
 import { useDesktop } from "@/lib/useDesktop";
 import { dayColor, dayStops, hasDayMap, mapsSearchUrl, missingPins, tripStops, type MapStop } from "@/lib/mapPoints";
 import GuideEditor, { editGuide, isRedacted, itemList, type GuideTarget } from "./GuideEditor";
-import { Button, Card, cx, SectionTitle } from "./ui";
+import { Avatar, Button, Card, cx, SectionTitle } from "./ui";
+
+type Person = Pick<Participant, "id" | "name" | "avatar_media_id">;
+/** The trip's travellers, and whose plan is being viewed (null = everyone). */
+const PeopleCtx = createContext<{ people: Person[]; me: Person | null }>({ people: [], me: null });
 
 const KIND: Record<GuideItemKind, { icon: LucideIcon; cls: string }> = {
   flight: { icon: Plane, cls: "bg-sky-50 text-sky-700" },
@@ -134,7 +143,14 @@ export default function GuideTab({
   canEdit,
   onSave,
   onRefresh,
+  people = [],
+  planFor = null,
+  onPlanFor,
 }: {
+  people?: Person[];
+  /** traveller whose plan to follow (set in the trip menu); null shows everyone's */
+  planFor?: string | null;
+  onPlanFor?: (id: string | null) => void;
   tripId: string;
   /** reload the guide (after map pins were added on the server) */
   onRefresh?: () => void;
@@ -152,6 +168,16 @@ export default function GuideTab({
   const [editing, setEditing] = useState(false);
   const [target, setTarget] = useState<GuideTarget | null>(null);
   const live = useLiveWeather(guide);
+  const me = people.find((p) => p.id === planFor) ?? null;
+  const peopleCtx = useMemo(() => ({ people, me }), [people, me]);
+  const nn = useNowNext(guide, peopleCtx.me ? (it) => isFor(it.who, people, peopleCtx.me!.id) : undefined, peopleCtx.me?.id);
+  /** item to scroll to and flash after "Show in itinerary" */
+  const [focus, setFocus] = useState<{ day: number; index: number; at: number } | null>(null);
+  const goTo = (dayNo: number, index?: number) => {
+    setSection("days");
+    setDay(dayNo);
+    if (index !== undefined) setFocus({ day: dayNo, index, at: Date.now() });
+  };
 
   useEffect(() => {
     try {
@@ -197,6 +223,7 @@ export default function GuideTab({
   const stayFor = (key?: string) => guide.stays.find((s) => s.key === key);
 
   return (
+    <PeopleCtx.Provider value={peopleCtx}>
     <div>
       <Card className="overflow-hidden">
         <div className="bg-gradient-to-br from-indigo-700 to-sky-800 p-4 text-white">
@@ -214,7 +241,7 @@ export default function GuideTab({
             )}
           </div>
           <h2 className="mt-0.5 text-xl font-bold leading-snug">{guide.title}</h2>
-          {guide.subtitle && <p className="mt-1 text-xs leading-relaxed text-sky-100">{guide.subtitle}</p>}
+          {guide.subtitle && <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-sky-100 lg:line-clamp-none" title={guide.subtitle}>{guide.subtitle}</p>}
           <p className="mt-2 text-sm font-semibold">
             {fmt(guide.startDate, { day: "numeric", month: "short" })} – {fmt(guide.endDate, { day: "numeric", month: "short", year: "numeric" })}
             {status && <span className="ml-2 inline-block whitespace-nowrap rounded-full bg-white/15 px-2 py-0.5 text-xs font-medium">{status}</span>}
@@ -264,6 +291,18 @@ export default function GuideTab({
 
       {section === "days" && current && (
         <>
+          {me && (
+            <div className="mt-3 flex items-center gap-2 rounded-full bg-indigo-50 py-1 pl-1 pr-1 text-xs text-indigo-900 ring-1 ring-indigo-200">
+              <Avatar person={me} size={24} className="ring-0" />
+              <span className="min-w-0 flex-1 truncate font-semibold">{t("Showing {name}'s plan", { name: me.name })}</span>
+              {onPlanFor && (
+                <button onClick={() => onPlanFor(null)} className="shrink-0 rounded-full bg-surface px-2.5 py-1 font-semibold text-indigo-700 ring-1 ring-indigo-200">
+                  {t("Show all")}
+                </button>
+              )}
+            </div>
+          )}
+          <NowNextCard nn={nn} guide={guide} fmt={fmt} onGo={goTo} />
           <div className="-mx-3 mt-3 overflow-x-auto px-3 pb-1">
             <div className="flex gap-1.5">
               {guide.days.map((d) => (
@@ -297,6 +336,9 @@ export default function GuideTab({
             fmt={fmt}
             ctx={ctx}
             onStay={() => pickSection("stays")}
+            nowIndex={nn.now?.type === "item" && nn.now.entry.dayNo === current.day ? nn.now.entry.index : undefined}
+            nextIndex={nn.next?.dayNo === current.day ? nn.next.index : undefined}
+            focus={focus?.day === current.day ? focus : null}
           />
         </>
       )}
@@ -416,6 +458,7 @@ export default function GuideTab({
 
       {target && <GuideEditor guide={guide} target={target} onCancel={() => setTarget(null)} onSave={onSave} />}
     </div>
+    </PeopleCtx.Provider>
   );
 }
 
@@ -432,7 +475,13 @@ function DayView({
   fmt,
   ctx,
   onStay,
+  nowIndex,
+  nextIndex,
+  focus,
 }: {
+  nowIndex?: number;
+  nextIndex?: number;
+  focus: { index: number; at: number } | null;
   day: GuideDay;
   dayIndex: number;
   stay?: GuideStay;
@@ -454,12 +503,23 @@ function DayView({
   }, [day, stay, lastNight]);
   const forecast = weatherForDay(weather, live, day.date, day.weatherPlaces ?? []);
   const desktop = useDesktop();
+  const listRef = useRef<HTMLDivElement>(null);
+  const [flash, setFlash] = useState<number | null>(null);
+  useEffect(() => {
+    if (!focus) return;
+    const el = listRef.current?.querySelector<HTMLElement>(`[data-item="${focus.index}"]`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    setFlash(focus.index);
+    const id = setTimeout(() => setFlash(null), 1800);
+    return () => clearTimeout(id);
+  }, [focus]);
   const side = (
     <>
       {forecast.length > 0 && (
-        <div className="mb-2 grid gap-1.5">
+        <div className={cx("mb-2 grid gap-1.5", forecast.length > 1 && "grid-cols-2 lg:grid-cols-1")}>
           {forecast.map((w) => (
-            <WeatherCard key={w.place} w={w} />
+            <WeatherCard key={w.place} w={w} compact={forecast.length > 1 && !desktop} />
           ))}
         </div>
       )}
@@ -484,12 +544,30 @@ function DayView({
 
       {!desktop && side}
 
+      <div ref={listRef}>
       <Card className="divide-y divide-line">
         {day.items.map((it, i) => (
-          <ItemRow key={i} item={it} unlocked={unlocked} ctx={ctx} list={day.day} index={i} count={day.items.length} pins={pinNos.get(i)} color={dayColor(day.day)} />
+          <div
+            key={i}
+            data-item={i}
+            className={cx(
+              "scroll-mt-24 transition-colors duration-700",
+              i === nowIndex && "bg-emerald-50/60 shadow-[inset_3px_0_0_var(--color-emerald-500)]",
+              i === nextIndex && i !== nowIndex && "shadow-[inset_3px_0_0_var(--color-indigo-400)]",
+              flash === i && "bg-amber-100",
+            )}
+          >
+            {(i === nowIndex || i === nextIndex) && (
+              <p className={cx("px-3 pt-2 text-[10px] font-bold uppercase tracking-wider", i === nowIndex ? "text-emerald-700" : "text-indigo-700")}>
+                {i === nowIndex ? t("Now") : t("Up next")}
+              </p>
+            )}
+            <ItemRow item={it} unlocked={unlocked} ctx={ctx} list={day.day} index={i} count={day.items.length} pins={pinNos.get(i)} color={dayColor(day.day)} />
+          </div>
         ))}
         {day.items.length === 0 && <p className="p-4 text-center text-sm text-ink-3">{t("Nothing planned yet.")}</p>}
       </Card>
+      </div>
       {ctx && (
         <Button variant="secondary" className="mt-2 w-full" onClick={() => ctx.open({ kind: "newItem", list: day.day })}>
           <Plus className="h-4 w-4" /> {t("Add item")}
@@ -540,6 +618,8 @@ function ItemRow({
   option?: number;
 }) {
   const { t } = useT();
+  const { people, me } = useContext(PeopleCtx);
+  const notMine = !!me && !isFor(item.who, people, me.id);
   const k = KIND[item.kind] ?? KIND.note;
   const Icon = k.icon;
   const canEdit = ctx && list !== undefined && index !== undefined;
@@ -550,13 +630,14 @@ function ItemRow({
     });
 
   return (
-    <div className={cx("flex gap-3", nested ? "py-2" : "px-3 py-3")}>
+    <div className={cx("flex gap-3", nested ? "py-2" : "px-3 py-3", notMine && "opacity-45")}>
       <div className={cx("grid shrink-0 place-items-center rounded-xl", nested ? "h-7 w-7" : "h-9 w-9", k.cls)}>
         <Icon className={nested ? "h-3.5 w-3.5" : "h-4 w-4"} aria-hidden />
       </div>
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
+            {notMine && <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">{t("Not in {name}'s plan", { name: me!.name })}</p>}
             {item.time && <p className="tabular text-xs font-semibold text-indigo-700">{item.time}</p>}
             <p className={cx("font-semibold leading-snug", nested ? "text-xs" : "text-sm")}>
               {pins?.map((n) => (
@@ -591,7 +672,7 @@ function ItemRow({
             />
           )}
         </div>
-        {item.who && <p className="inline-block rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-800">{item.who}</p>}
+        {item.who && <WhoChips who={item.who} />}
         {item.detail && <p className="text-xs leading-relaxed text-ink-2">{item.detail}</p>}
         {(item.duration || item.cost) && (
           <p className="tabular text-xs text-ink-3">{[item.duration, item.cost ? yen(item.cost) : null].filter(Boolean).join(" · ")}</p>
@@ -606,18 +687,23 @@ function ItemRow({
             <Info className="mt-px h-3.5 w-3.5 shrink-0 text-ink-3" /> {n}
           </p>
         ))}
-        <Contact address={item.address} map={item.map} phone={item.phone} />
-        {item.links && <Links links={item.links} />}
+        <Contact address={item.address} map={item.map} />
+        <Links
+          links={item.links ?? []}
+          directions={item.kind !== "flight" && item.kind !== "note" ? directionsTo(item) : null}
+          map={!item.address ? item.map : undefined}
+          phone={item.phone}
+        />
         <Private lines={item.private} has={item.hasPrivate} unlocked={unlocked} />
         {item.options && item.options.length > 0 && (
-          <div className="mt-1 rounded-xl bg-stone-50 px-2.5 ring-1 ring-line">
-            <p className="pt-2 text-[10px] font-semibold uppercase tracking-wider text-ink-3">{t("Or")}</p>
-            <div className="divide-y divide-line">
-              {item.options.map((o, i) => (
-                <ItemRow key={i} item={o} unlocked={unlocked} nested ctx={ctx} list={list} index={index} option={i} />
-              ))}
-            </div>
-          </div>
+          <Options
+            count={item.options.length}
+            startOpen={!!ctx || (notMine && item.options.some((o) => isFor(o.who, people, me!.id)))}
+          >
+            {item.options.map((o, i) => (
+              <ItemRow key={i} item={o} unlocked={unlocked} nested ctx={ctx} list={list} index={index} option={i} />
+            ))}
+          </Options>
         )}
       </div>
     </div>
@@ -638,7 +724,7 @@ function StayCard({ stay, unlocked, fmt, controls }: { stay: GuideStay; unlocked
             {t(stay.nights.length === 1 ? "{n} night" : "{n} nights", { n: stay.nights.length })}:{" "}
             {stay.nights.map((n) => fmt(n, { day: "numeric", month: "short", weekday: "short" })).join(" · ")}
           </p>
-          {stay.who && <p className="mt-1 inline-block rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-800">{stay.who}</p>}
+          {stay.who && <WhoChips who={stay.who} className="mt-1" />}
         </div>
         {controls}
       </div>
@@ -666,8 +752,8 @@ function StayCard({ stay, unlocked, fmt, controls }: { stay: GuideStay; unlocked
           <Info className="mt-px h-3.5 w-3.5 shrink-0 text-ink-3" /> {n}
         </p>
       ))}
-      <Contact address={stay.address} map={stay.map} phone={stay.phone} />
-      {stay.links && <Links links={stay.links} />}
+      <Contact address={stay.address} map={stay.map} />
+      <Links links={stay.links ?? []} directions={directionsTo(stay)} map={!stay.address ? stay.map : undefined} phone={stay.phone} />
       <Private lines={stay.private} has={stay.hasPrivate} unlocked={unlocked} />
     </Card>
   );
@@ -713,40 +799,56 @@ function WeatherTable({ weather, fmt, today }: { weather: GuideWeather; fmt: Fmt
   );
 }
 
-function Contact({ address, map, phone }: { address?: string; map?: string; phone?: string }) {
-  const { t } = useT();
-  if (!address && !map && !phone) return null;
+/** The address, for showing a taxi driver; tapping it opens Google Maps. */
+function Contact({ address, map }: { address?: string; map?: string }) {
+  if (!address) return null;
   return (
-    <div className="space-y-1">
-      {address && (
-        <a href={mapsUrl(map ? `${map} ${address}` : address)} target="_blank" rel="noreferrer" className="flex items-start gap-1.5 text-xs text-indigo-700 underline-offset-2 hover:underline">
-          <MapPin className="mt-px h-3.5 w-3.5 shrink-0" /> {address}
-        </a>
-      )}
-      {!address && map && (
-        <a href={mapsUrl(map)} target="_blank" rel="noreferrer" className="flex items-start gap-1.5 text-xs text-indigo-700 underline-offset-2 hover:underline">
-          <MapPin className="mt-px h-3.5 w-3.5 shrink-0" /> {t("Google Maps: {place}", { place: map })}
-        </a>
-      )}
-      {phone && (
-        <a href={telUrl(phone)} className="flex items-center gap-1.5 text-xs text-indigo-700">
-          <Phone className="h-3.5 w-3.5 shrink-0" /> {phone}
-        </a>
-      )}
-    </div>
+    <a
+      href={mapsUrl(map ? `${map} ${address}` : address)}
+      target="_blank"
+      rel="noreferrer"
+      className="flex items-start gap-1.5 text-xs text-ink-2 underline-offset-2 hover:underline"
+    >
+      <MapPin className="mt-px h-3.5 w-3.5 shrink-0 text-ink-3" /> {address}
+    </a>
   );
 }
 
-function Links({ links }: { links: GuideLink[] }) {
+const CHIP = "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold";
+
+/** One row of tap targets: directions, map, call, then the item's own links. */
+function Links({ links, directions, map, phone }: { links: GuideLink[]; directions?: string | null; map?: string; phone?: string }) {
+  const { t } = useT();
+  if (!links.length && !directions && !map && !phone) return null;
   return (
     <div className="flex flex-wrap gap-1.5 pt-0.5">
+      {directions && (
+        <a
+          href={directions}
+          target="_blank"
+          rel="noreferrer"
+          className={cx(CHIP, "bg-indigo-700 text-white")}
+        >
+          <Navigation className="h-3 w-3" /> {t("Directions")}
+        </a>
+      )}
+      {map && (
+        <a href={mapsUrl(map)} target="_blank" rel="noreferrer" className={cx(CHIP, "bg-surface text-indigo-700 ring-1 ring-indigo-200")} title={map}>
+          <MapPin className="h-3 w-3" /> {t("Map")}
+        </a>
+      )}
+      {phone && (
+        <a href={telUrl(phone)} className={cx(CHIP, "bg-surface text-indigo-700 ring-1 ring-indigo-200")} title={phone}>
+          <Phone className="h-3 w-3" /> {t("Call")}
+        </a>
+      )}
       {links.map((l) => (
         <a
           key={l.url}
           href={l.url}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-[11px] font-medium text-indigo-700 ring-1 ring-indigo-200"
+          className={cx(CHIP, "bg-surface font-medium text-indigo-700 ring-1 ring-indigo-200")}
         >
           {l.label} <ExternalLink className="h-3 w-3" />
         </a>
@@ -844,10 +946,24 @@ const KIND_STYLE: Record<DayWeather["kind"], { label: string; cls: string }> = {
   estimate: { label: "Estimate", cls: "bg-stone-200 text-stone-700" },
 };
 
-function WeatherCard({ w }: { w: DayWeather }) {
+function WeatherCard({ w, compact }: { w: DayWeather; compact?: boolean }) {
   const { t } = useT();
   const Icon = WX_ICON[weatherCategory(w.code, w.text)];
   const k = KIND_STYLE[w.kind];
+  if (compact) {
+    return (
+      <div className="flex items-center gap-2 rounded-2xl bg-sky-50 px-2.5 py-2 ring-1 ring-sky-200" title={t(k.label)}>
+        <Icon className="h-5 w-5 shrink-0 text-sky-700" aria-hidden />
+        <div className="min-w-0 text-sky-950">
+          <p className="truncate text-xs font-bold">{w.place}</p>
+          <p className="tabular text-xs">
+            <b>{deg(w.hi)}</b> / {deg(w.lo)}
+            {w.pop !== null && w.pop > 0 && <span className="ml-1 text-[10px] text-sky-900/70">💧{w.pop}%</span>}
+          </p>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="flex items-center gap-3 rounded-2xl bg-sky-50 px-3 py-2 ring-1 ring-sky-200">
       <Icon className="h-6 w-6 shrink-0 text-sky-700" aria-hidden />
@@ -926,8 +1042,8 @@ function DayMap({ day, stay, lastNight, desktop = false }: { day: GuideDay; stay
       )}
       {open && (
         <>
-          <TripMap routes={routes} height={desktop ? 520 : 300} />
-          <MapLegend color={dayColor(day.day)} />
+          <TripMap routes={routes} height={desktop ? 520 : 220} />
+          {desktop && <MapLegend color={dayColor(day.day)} />}
         </>
       )}
     </div>
@@ -1028,5 +1144,203 @@ function PinList({ routes }: { routes: { day: number; color: string; stops: MapS
         ))}
       </div>
     </details>
+  );
+}
+
+// --- now & next --------------------------------------------------------------
+
+/** Where the trip is right now and what comes next, refreshed every 30 seconds. */
+function useNowNext(guide: TripGuide, keep?: (item: GuideItem) => boolean, keepKey?: string): NowNext {
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const bump = () => setTick((n) => n + 1);
+    const id = setInterval(bump, 30_000);
+    document.addEventListener("visibilitychange", bump);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", bump);
+    };
+  }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => nowAndNext(guide, new Date(), keep), [guide, tick, keepKey]);
+}
+
+function NowNextCard({ nn, guide, fmt, onGo }: { nn: NowNext; guide: TripGuide; fmt: Fmt; onGo: (day: number, index?: number) => void }) {
+  const { t } = useT();
+  if (nn.phase === "after" || (!nn.now && !nn.next)) return null;
+  const today = todayIn(guide.timezone);
+
+  const when = (e: PlanEntry) => {
+    const mins = nn.nextIn ?? 0;
+    if (e.date === today) {
+      if (mins < 60) return t("in {n} min", { n: Math.max(1, mins) });
+      return t("in {h} h {m} min", { h: Math.floor(mins / 60), m: mins % 60 });
+    }
+    return `${t("Day {n}", { n: e.dayNo })} · ${fmt(e.date, { weekday: "short", day: "numeric", month: "short" })} · ${e.item.time ?? hhmm(e.start)}`;
+  };
+
+  return (
+    <Card className="mt-3 overflow-hidden ring-emerald-200">
+      <div className="flex items-center justify-between gap-2 bg-emerald-50 px-3 py-2">
+        <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-900">
+          {nn.phase === "during" ? (
+            <>
+              <span className="relative flex h-2 w-2">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+              </span>
+              {t("Live · {time} trip time", { time: nn.clock })}
+            </>
+          ) : (
+            <>
+              <Radio className="h-3.5 w-3.5" />
+              {nn.startsIn > 0 ? t("Starts in {n} days", { n: nn.startsIn }) : t("Starting today")}
+            </>
+          )}
+        </p>
+      </div>
+      <div className="divide-y divide-line">
+        {nn.now?.type === "item" && (
+          <NowRow
+            label={t("Now")}
+            tone="now"
+            entry={nn.now.entry}
+            sub={`${t("Day {n}", { n: nn.now.entry.dayNo })} · ${nn.now.entry.item.time ?? t("No set time")}`}
+            onShow={() => nn.now?.type === "item" && onGo(nn.now.entry.dayNo, nn.now.entry.index)}
+          />
+        )}
+        {nn.now?.type === "stay" && (
+          <NowStay
+            stay={nn.now.stay}
+            sub={nn.now.why === "tonight" ? t("Tonight") : t("Last night's hotel")}
+            onShow={() => nn.now?.type === "stay" && onGo(nn.now.dayNo)}
+          />
+        )}
+        {nn.next && (
+          <NowRow
+            label={nn.phase === "before" ? t("First up") : t("Up next")}
+            tone="next"
+            entry={nn.next}
+            sub={when(nn.next)}
+            onShow={() => nn.next && onGo(nn.next.dayNo, nn.next.index)}
+          />
+        )}
+      </div>
+    </Card>
+  );
+}
+
+function NowActions({ directions, onShow }: { directions: string | null; onShow: () => void }) {
+  const { t } = useT();
+  return (
+    <div className="mt-1.5 flex flex-wrap gap-1.5">
+      {directions && (
+        <a
+          href={directions}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-1 rounded-full bg-indigo-700 px-2.5 py-1 text-xs font-semibold text-white"
+        >
+          <Navigation className="h-3.5 w-3.5" /> {t("Directions")}
+        </a>
+      )}
+      <button onClick={onShow} className="inline-flex items-center gap-1 rounded-full bg-surface px-2.5 py-1 text-xs font-semibold text-indigo-700 ring-1 ring-indigo-200">
+        <ListOrdered className="h-3.5 w-3.5" /> {t("Show in itinerary")}
+      </button>
+    </div>
+  );
+}
+
+function NowRow({ label, tone, entry, sub, onShow }: { label: string; tone: "now" | "next"; entry: PlanEntry; sub: string; onShow: () => void }) {
+  const k = KIND[entry.item.kind] ?? KIND.note;
+  const Icon = k.icon;
+  return (
+    <div className="flex gap-3 px-3 py-2.5">
+      <div className={cx("grid h-9 w-9 shrink-0 place-items-center rounded-xl", k.cls)}>
+        <Icon className="h-4 w-4" aria-hidden />
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className={cx("text-[10px] font-bold uppercase tracking-wider", tone === "now" ? "text-emerald-700" : "text-indigo-700")}>
+          {label} <span className="font-medium normal-case tracking-normal text-ink-3">· {sub}</span>
+        </p>
+        <p className="text-sm font-semibold leading-snug">{entry.item.title}</p>
+        {entry.item.alert && (
+          <p className="mt-1 flex items-start gap-1.5 text-xs font-medium text-amber-900">
+            <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" /> {entry.item.alert}
+          </p>
+        )}
+        <NowActions directions={entry.item.kind === "flight" ? null : directionsTo(entry.item)} onShow={onShow} />
+      </div>
+    </div>
+  );
+}
+
+function NowStay({ stay, sub, onShow }: { stay: GuideStay; sub: string; onShow: () => void }) {
+  const { t } = useT();
+  return (
+    <div className="flex gap-3 px-3 py-2.5">
+      <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-rose-50 text-rose-700">
+        <BedDouble className="h-4 w-4" aria-hidden />
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+          {t("Now")} <span className="font-medium normal-case tracking-normal text-ink-3">· {sub}</span>
+        </p>
+        <p className="text-sm font-semibold leading-snug">{stay.name}</p>
+        <NowActions directions={directionsTo(stay)} onShow={onShow} />
+      </div>
+    </div>
+  );
+}
+
+// --- who -----------------------------------------------------------------------
+
+/** "Alex + Sam · Jo + Kim" as faces and names, one pill per party. */
+function WhoChips({ who, className }: { who: string; className?: string }) {
+  const { people, me } = useContext(PeopleCtx);
+  const { groups, ids } = parseWho(who, people);
+  if (!ids.size) {
+    return <p className={cx("inline-block rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-800", className)}>{who}</p>;
+  }
+  return (
+    <div className={cx("flex flex-wrap gap-1", className)} title={who}>
+      {groups.map((g, i) => (
+        <span key={i} className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-full bg-indigo-50 py-0.5 pl-0.5 pr-2 text-[11px] font-medium text-indigo-800">
+          {g.people.map((p) => (
+            <span key={p.id} className={cx("inline-flex items-center gap-1 rounded-full", me?.id === p.id && "bg-indigo-700 pr-1.5 text-white")}>
+              <Avatar person={p} size={18} className="ring-1" />
+              {p.name}
+            </span>
+          ))}
+          {g.other.map((o) => (
+            <span key={o} className={g.people.length ? "" : "pl-1.5"}>
+              {o}
+            </span>
+          ))}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** Alternatives to a step ("or"), folded away until asked for. */
+function Options({ count, startOpen, children }: { count: number; startOpen: boolean; children: ReactNode }) {
+  const { t } = useT();
+  const [open, setOpen] = useState(startOpen);
+  useEffect(() => {
+    if (startOpen) setOpen(true);
+  }, [startOpen]);
+  return (
+    <div className="mt-1 rounded-xl bg-stone-50 ring-1 ring-line">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left text-[11px] font-semibold text-ink-2"
+      >
+        <span>{t(count === 1 ? "Or · 1 other option" : "Or · {n} other options", { n: count })}</span>
+        <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 transition", open && "rotate-180")} />
+      </button>
+      {open && <div className="divide-y divide-line border-t border-line px-2.5">{children}</div>}
+    </div>
   );
 }

@@ -155,6 +155,21 @@ export default function TripApp({
       setShowPlanner(localStorage.getItem(PLANNER_KEY) === "1");
     } catch {}
   }, []);
+  // Whose itinerary the Guide follows (Settings → Itinerary); everyone's unless chosen. Saved on this device.
+  const planKey = `tms:guide-me:${tripId}`;
+  const [planFor, setPlanFor] = useState<string | null>(null);
+  useEffect(() => {
+    try {
+      setPlanFor(localStorage.getItem(planKey));
+    } catch {}
+  }, [planKey]);
+  const pickPlanFor = (id: string | null) => {
+    setPlanFor(id);
+    try {
+      if (id) localStorage.setItem(planKey, id);
+      else localStorage.removeItem(planKey);
+    } catch {}
+  };
   const togglePlanner = (on: boolean) => {
     setShowPlanner(on);
     try {
@@ -381,6 +396,9 @@ export default function TripApp({
           {tab === "guide" && guide && (
             <GuideTab
               tripId={tripId}
+              people={bundle.participants}
+              planFor={planFor}
+              onPlanFor={pickPlanFor}
               onRefresh={loadGuide}
               guide={guide}
               unlocked={tr.unlocked}
@@ -475,6 +493,8 @@ export default function TripApp({
             treasurer={tr.unlocked}
             showPlanner={showPlanner}
             onTogglePlanner={togglePlanner}
+            planFor={planFor}
+            onPlanFor={pickPlanFor}
             onClose={() => setShowMenu(false)}
             onManage={() => {
               setShowMenu(false);

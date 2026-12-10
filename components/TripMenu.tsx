@@ -1,6 +1,7 @@
 "use client";
-import { ArrowLeftRight, Download, FileSpreadsheet, Languages, Sheet, Target, Users } from "lucide-react";
-import { useState } from "react";
+import { ArrowLeftRight, Download, FileSpreadsheet, Languages, Route, Sheet, Target, Users } from "lucide-react";
+import { useMemo, useState } from "react";
+import { guideNamesPeople } from "@/lib/who";
 import { backupFilename, bundleToBackup } from "@/lib/backup";
 import { downloadFile } from "@/lib/client";
 import { buildTransactionsCsv } from "@/lib/exportCsv";
@@ -18,6 +19,8 @@ export default function TripMenu({
   treasurer = false,
   showPlanner = false,
   onTogglePlanner,
+  planFor = null,
+  onPlanFor,
   onClose,
   onManage,
   onToast,
@@ -28,12 +31,16 @@ export default function TripMenu({
   treasurer?: boolean;
   showPlanner?: boolean;
   onTogglePlanner?: (on: boolean) => void;
+  planFor?: string | null;
+  onPlanFor?: (id: string | null) => void;
   onClose: () => void;
   onManage: () => void;
   onToast: (msg: string) => void;
 }) {
   const { t, lang, setLang } = useT();
   const d = useDisplay();
+  const people = bundle.participants;
+  const canFollow = useMemo(() => !!guide && !!onPlanFor && guideNamesPeople(guide, people), [guide, onPlanFor, people]);
 
   const exportJson = () => {
     downloadFile(backupFilename(bundle.trip.name, "json"), JSON.stringify(bundleToBackup(bundle), null, 2), "application/json");
@@ -105,6 +112,31 @@ export default function TripMenu({
               <span className="block text-xs text-ink-3">{t("Adds the Planner tab for setting and tracking budgets. Saved on this device.")}</span>
             </span>
             <input type="checkbox" role="switch" className="h-5 w-5 accent-teal-700" checked={showPlanner} onChange={(e) => onTogglePlanner(e.target.checked)} />
+          </label>
+        </>
+      )}
+
+      {canFollow && (
+        <>
+          <SectionTitle>{t("Itinerary")}</SectionTitle>
+          <label className="flex items-center gap-3 rounded-xl bg-surface px-3 py-2.5 ring-1 ring-line">
+            <Route className="h-4 w-4 shrink-0 text-ink-2" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold">{t("Show the plan for")}</span>
+              <span className="block text-xs text-ink-3">{t("Fades steps meant for other people, and Now / Up next follows that person. Saved on this device.")}</span>
+            </span>
+            <select
+              className="max-w-[9rem] shrink-0 rounded-lg bg-stone-50 px-2 py-1.5 text-sm font-semibold ring-1 ring-line"
+              value={planFor ?? ""}
+              onChange={(e) => onPlanFor!(e.target.value || null)}
+            >
+              <option value="">{t("Everyone")}</option>
+              {people.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
           </label>
         </>
       )}

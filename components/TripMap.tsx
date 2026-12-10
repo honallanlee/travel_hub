@@ -239,7 +239,7 @@ export default function TripMap({
   };
 
   return (
-    <div className={cx("relative overflow-hidden rounded-2xl ring-1 ring-line", className)}>
+    <div className={cx("relative isolate overflow-hidden rounded-2xl ring-1 ring-line", className)}>
       <div ref={el} style={{ height: big ? Math.max(520, height) : height }} className="z-0 w-full bg-stone-100" aria-label={t("Map")} role="region" />
       <div className="absolute right-2.5 top-2.5 z-[400] flex gap-1.5">
         <button

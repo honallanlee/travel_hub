@@ -6,7 +6,7 @@ export function bundleToBackup(b: TripBundle): TripBackup {
     format: "trip-kitty-backup",
     version: 1,
     exported_at: new Date().toISOString(),
-    trip: { name: b.trip.name, base_currency: b.trip.base_currency },
+    trip: { name: b.trip.name, base_currency: b.trip.base_currency, ...(b.trip.split_by === "family" ? { split_by: "family" as const } : {}) },
     mini_groups: b.mini_groups.map((g) => ({ id: g.id, name: g.name })),
     participants: b.participants.map((p) => ({ id: p.id, name: p.name, mini_group_id: p.mini_group_id, is_treasurer: p.is_treasurer })),
     transactions: b.transactions.map((t) => ({

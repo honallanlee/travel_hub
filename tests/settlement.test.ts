@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   allocateCents,
+  shareWeights,
+  splitEquallyBy,
   computeCashPool,
   computeLedger,
   computeParticipantBalances,
@@ -363,5 +365,30 @@ describe("split payment (part kitty, part card)", () => {
       const total = [...part, ...rest].filter((x) => x.participant_id === s.participant_id).reduce((x, y) => x + y.share_amount_base, 0);
       expect(total).toBe(s.share_amount_base);
     }
+  });
+});
+
+describe("per-family equal split", () => {
+  const people = [
+    { id: "a", mini_group_id: null },
+    { id: "b", mini_group_id: null },
+    { id: "c", mini_group_id: "g" },
+    { id: "d", mini_group_id: "g" },
+  ];
+  it("gives each family one share, halved inside a couple", () => {
+    expect(shareWeights(["a", "b", "c", "d"], people, "family")).toEqual([1, 1, 0.5, 0.5]);
+    const s = splitEquallyBy(600, ["a", "b", "c", "d"], people, "family");
+    expect(s.map((x) => x.share_amount_base)).toEqual([200, 200, 100, 100]);
+  });
+  it("always adds up exactly", () => {
+    const s = splitEquallyBy(100, ["a", "b", "c", "d"], people, "family");
+    expect(s.reduce((a, x) => a + Math.round(x.share_amount_base * 100), 0)).toBe(10000);
+  });
+  it("only counts the families of the people ticked", () => {
+    expect(splitEquallyBy(90, ["c", "d"], people, "family").map((x) => x.share_amount_base)).toEqual([45, 45]);
+    expect(splitEquallyBy(90, ["a", "c"], people, "family").map((x) => x.share_amount_base)).toEqual([45, 45]);
+  });
+  it("per person is unchanged", () => {
+    expect(splitEquallyBy(100, ["a", "b", "c", "d"], people, "person").map((x) => x.share_amount_base)).toEqual([25, 25, 25, 25]);
   });
 });

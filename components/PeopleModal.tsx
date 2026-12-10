@@ -3,7 +3,7 @@ import { Plus, Star, Trash2, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/lib/client";
-import { CURRENCIES, type MiniGroup, type Participant, type TripBundle } from "@/lib/types";
+import { CURRENCIES, SPLIT_HINT, type MiniGroup, type Participant, type SplitBy, type TripBundle } from "@/lib/types";
 import type { RunMutation } from "./TripApp";
 import { useT } from "@/lib/i18n";
 import { Avatar, Button, cx, Field, inputCls, Modal, SectionTitle } from "./ui";
@@ -18,6 +18,7 @@ export default function PeopleModal({ bundle, run, onClose }: { bundle: TripBund
   const [newPersonGroup, setNewPersonGroup] = useState("");
   const [newGroup, setNewGroup] = useState("");
   const hasTx = bundle.transactions.length > 0;
+  const splitBy: SplitBy = bundle.trip.split_by === "family" ? "family" : "person";
   const tripDirty = tripName.trim() !== bundle.trip.name || baseCur !== bundle.trip.base_currency;
 
   return (
@@ -43,6 +44,22 @@ export default function PeopleModal({ bundle, run, onClose }: { bundle: TripBund
 
       <SectionTitle>{t("Families / mini-groups")}</SectionTitle>
       <p className="mb-2 px-1 text-xs text-ink-3">{t("People in the same group settle up together as one unit.")}</p>
+      <div className="mb-3 rounded-xl bg-surface p-3 ring-1 ring-line">
+        <Field label={t("Split \u201cEqually\u201d by")} hint={t(SPLIT_HINT[splitBy])}>
+          <select
+            className={inputCls}
+            value={splitBy}
+            onChange={(e) => {
+              const next = e.target.value as SplitBy;
+              run(() => api(`/api/trips/${tripId}`, "PUT", { split_by: next }), "Trip updated");
+            }}
+          >
+            <option value="person">{t("Each traveller")}</option>
+            <option value="family">{t("Each family")}</option>
+          </select>
+        </Field>
+        <p className="mt-1.5 text-[11px] text-ink-3">{t("Applies to new expenses. Expenses already logged keep their amounts.")}</p>
+      </div>
       <div className="space-y-2">
         {bundle.mini_groups.map((g) => (
           <GroupRow key={g.id} group={g} count={bundle.participants.filter((p) => p.mini_group_id === g.id).length} run={run} />

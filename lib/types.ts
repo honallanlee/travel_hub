@@ -43,7 +43,18 @@ export interface Trip {
   hidden?: boolean;
   /** passkeys saved for this trip (count only) */
   passkeys?: number;
+  /**
+   * How "Equally" divides a cost: one share per traveller (default), or one share per family
+   * (mini-group), split equally inside the family. Travellers without a family count as their own.
+   */
+  split_by?: SplitBy;
 }
+export type SplitBy = "person" | "family";
+/** English hints (translated in the UI) for the split rule. */
+export const SPLIT_HINT: Record<SplitBy, string> = {
+  person: "Everyone ticked pays the same share.",
+  family: "Each family pays the same share, split equally inside the family. Someone with no family counts as their own.",
+};
 
 export interface MiniGroup {
   id: string;
@@ -173,7 +184,7 @@ export interface TripBackup {
   format: "trip-kitty-backup";
   version: 1;
   exported_at: string;
-  trip: Pick<Trip, "name" | "base_currency">;
+  trip: Pick<Trip, "name" | "base_currency" | "split_by">;
   mini_groups: { id: string; name: string }[];
   participants: { id: string; name: string; mini_group_id: string | null; is_treasurer: boolean }[];
   transactions: Omit<Transaction, "trip_id" | "created_at">[];

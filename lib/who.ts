@@ -62,3 +62,9 @@ export function isFor(who: string | undefined, people: Person[], personId: strin
   const { ids } = parseWho(who, people);
   return ids.size === 0 || ids.has(personId);
 }
+
+/** Whether a guide names any of the trip's travellers on its steps (so a per-person plan makes sense). */
+export function guideNamesPeople(guide: { days: { items: { who?: string; options?: { who?: string }[] }[] }[]; stays?: { who?: string }[] }, people: Person[]): boolean {
+  if (people.length < 2) return false;
+  return guide.days.some((d) => d.items.some((it) => [it, ...(it.options ?? [])].some((x) => parseWho(x.who, people).ids.size > 0)));
+}

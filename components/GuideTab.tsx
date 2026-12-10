@@ -144,8 +144,13 @@ export default function GuideTab({
   onSave,
   onRefresh,
   people = [],
+  planFor = null,
+  onPlanFor,
 }: {
   people?: Person[];
+  /** traveller whose plan to follow (set in the trip menu); null shows everyone's */
+  planFor?: string | null;
+  onPlanFor?: (id: string | null) => void;
   tripId: string;
   /** reload the guide (after map pins were added on the server) */
   onRefresh?: () => void;
@@ -163,27 +168,8 @@ export default function GuideTab({
   const [editing, setEditing] = useState(false);
   const [target, setTarget] = useState<GuideTarget | null>(null);
   const live = useLiveWeather(guide);
-  const meKey = `tms:guide-me:${tripId}`;
-  const [meId, setMeId] = useState<string | null>(null);
-  useEffect(() => {
-    try {
-      setMeId(localStorage.getItem(meKey));
-    } catch {}
-  }, [meKey]);
-  const pickMe = (id: string | null) => {
-    setMeId(id);
-    try {
-      if (id) localStorage.setItem(meKey, id);
-      else localStorage.removeItem(meKey);
-    } catch {}
-  };
-  const me = people.find((p) => p.id === meId) ?? null;
-  // only offer "whose plan" when the guide actually names travellers on some steps
-  const splitPlan = useMemo(
-    () => people.length > 1 && guide.days.some((d) => d.items.some((it) => [it, ...(it.options ?? [])].some((x) => parseWho(x.who, people).ids.size > 0))),
-    [guide, people],
-  );
-  const peopleCtx = useMemo(() => ({ people, me: splitPlan ? me : null }), [people, me, splitPlan]);
+  const me = people.find((p) => p.id === planFor) ?? null;
+  const peopleCtx = useMemo(() => ({ people, me }), [people, me]);
   const nn = useNowNext(guide, peopleCtx.me ? (it) => isFor(it.who, people, peopleCtx.me!.id) : undefined, peopleCtx.me?.id);
   /** item to scroll to and flash after "Show in itinerary" */
   const [focus, setFocus] = useState<{ day: number; index: number; at: number } | null>(null);
@@ -305,7 +291,17 @@ export default function GuideTab({
 
       {section === "days" && current && (
         <>
-          {splitPlan && <PlanFor people={people} me={peopleCtx.me} onPick={pickMe} />}
+          {me && (
+            <div className="mt-3 flex items-center gap-2 rounded-full bg-indigo-50 py-1 pl-1 pr-1 text-xs text-indigo-900 ring-1 ring-indigo-200">
+              <Avatar person={me} size={24} className="ring-0" />
+              <span className="min-w-0 flex-1 truncate font-semibold">{t("Showing {name}'s plan", { name: me.name })}</span>
+              {onPlanFor && (
+                <button onClick={() => onPlanFor(null)} className="shrink-0 rounded-full bg-surface px-2.5 py-1 font-semibold text-indigo-700 ring-1 ring-indigo-200">
+                  {t("Show all")}
+                </button>
+              )}
+            </div>
+          )}
           <NowNextCard nn={nn} guide={guide} fmt={fmt} onGo={goTo} />
           <div className="-mx-3 mt-3 overflow-x-auto px-3 pb-1">
             <div className="flex gap-1.5">
@@ -1323,54 +1319,6 @@ function WhoChips({ who, className }: { who: string; className?: string }) {
           ))}
         </span>
       ))}
-    </div>
-  );
-}
-
-/** Pick whose plan to follow: other people's steps are dimmed and skipped by Now / Up next. */
-function PlanFor({ people, me, onPick }: { people: Person[]; me: Person | null; onPick: (id: string | null) => void }) {
-  const { t } = useT();
-  const [open, setOpen] = useState(false);
-  const chip = (active: boolean) =>
-    cx(
-      "inline-flex shrink-0 items-center gap-1.5 rounded-full py-1 pl-1 pr-3 text-xs font-semibold ring-1",
-      active ? "bg-indigo-700 text-white ring-indigo-700" : "bg-surface text-ink-2 ring-line",
-    );
-  const everyoneIcon = (
-    <span className="grid h-6 w-6 place-items-center rounded-full bg-indigo-100 text-indigo-800">
-      <Users className="h-3.5 w-3.5" />
-    </span>
-  );
-  const pick = (id: string | null) => {
-    onPick(id);
-    setOpen(false);
-  };
-  return (
-    <div className="mt-3">
-      <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full items-center gap-2 px-1 text-left">
-        <span className="text-xs font-semibold uppercase tracking-wider text-ink-3">{t("Show the plan for")}</span>
-        <span className={chip(true)}>
-          {me ? <Avatar person={me} size={24} className="ring-0" /> : everyoneIcon}
-          {me ? me.name : t("Everyone")}
-        </span>
-        <ChevronDown className={cx("ml-auto h-4 w-4 text-ink-3 transition", open && "rotate-180")} />
-      </button>
-      {open && (
-        <div className="-mx-3 mt-2 overflow-x-auto px-3 pb-1">
-          <div className="flex gap-1.5">
-            <button onClick={() => pick(null)} aria-pressed={!me} className={chip(!me)}>
-              {everyoneIcon}
-              {t("Everyone")}
-            </button>
-            {people.map((p) => (
-              <button key={p.id} onClick={() => pick(p.id)} aria-pressed={me?.id === p.id} className={chip(me?.id === p.id)}>
-                <Avatar person={p} size={24} className="ring-0" />
-                {p.name}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

@@ -255,7 +255,7 @@ export default function GuideTab({
             )}
           </div>
           <h2 className="mt-0.5 text-xl font-bold leading-snug">{guide.title}</h2>
-          {guide.subtitle && <p className="mt-1 text-xs leading-relaxed text-sky-100">{guide.subtitle}</p>}
+          {guide.subtitle && <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-sky-100 lg:line-clamp-none" title={guide.subtitle}>{guide.subtitle}</p>}
           <p className="mt-2 text-sm font-semibold">
             {fmt(guide.startDate, { day: "numeric", month: "short" })} – {fmt(guide.endDate, { day: "numeric", month: "short", year: "numeric" })}
             {status && <span className="ml-2 inline-block whitespace-nowrap rounded-full bg-white/15 px-2 py-0.5 text-xs font-medium">{status}</span>}
@@ -521,9 +521,9 @@ function DayView({
   const side = (
     <>
       {forecast.length > 0 && (
-        <div className="mb-2 grid gap-1.5">
+        <div className={cx("mb-2 grid gap-1.5", forecast.length > 1 && "grid-cols-2 lg:grid-cols-1")}>
           {forecast.map((w) => (
-            <WeatherCard key={w.place} w={w} />
+            <WeatherCard key={w.place} w={w} compact={forecast.length > 1 && !desktop} />
           ))}
         </div>
       )}
@@ -691,20 +691,23 @@ function ItemRow({
             <Info className="mt-px h-3.5 w-3.5 shrink-0 text-ink-3" /> {n}
           </p>
         ))}
-        <Contact address={item.address} map={item.map} phone={item.phone} />
-        {(item.links || (item.kind !== "flight" && item.kind !== "note" && directionsTo(item))) && (
-          <Links links={item.links ?? []} directions={item.kind !== "flight" ? directionsTo(item) : null} />
-        )}
+        <Contact address={item.address} map={item.map} />
+        <Links
+          links={item.links ?? []}
+          directions={item.kind !== "flight" && item.kind !== "note" ? directionsTo(item) : null}
+          map={!item.address ? item.map : undefined}
+          phone={item.phone}
+        />
         <Private lines={item.private} has={item.hasPrivate} unlocked={unlocked} />
         {item.options && item.options.length > 0 && (
-          <div className="mt-1 rounded-xl bg-stone-50 px-2.5 ring-1 ring-line">
-            <p className="pt-2 text-[10px] font-semibold uppercase tracking-wider text-ink-3">{t("Or")}</p>
-            <div className="divide-y divide-line">
-              {item.options.map((o, i) => (
-                <ItemRow key={i} item={o} unlocked={unlocked} nested ctx={ctx} list={list} index={index} option={i} />
-              ))}
-            </div>
-          </div>
+          <Options
+            count={item.options.length}
+            startOpen={!!ctx || (notMine && item.options.some((o) => isFor(o.who, people, me!.id)))}
+          >
+            {item.options.map((o, i) => (
+              <ItemRow key={i} item={o} unlocked={unlocked} nested ctx={ctx} list={list} index={index} option={i} />
+            ))}
+          </Options>
         )}
       </div>
     </div>
@@ -753,8 +756,8 @@ function StayCard({ stay, unlocked, fmt, controls }: { stay: GuideStay; unlocked
           <Info className="mt-px h-3.5 w-3.5 shrink-0 text-ink-3" /> {n}
         </p>
       ))}
-      <Contact address={stay.address} map={stay.map} phone={stay.phone} />
-      {(stay.links || directionsTo(stay)) && <Links links={stay.links ?? []} directions={directionsTo(stay)} />}
+      <Contact address={stay.address} map={stay.map} />
+      <Links links={stay.links ?? []} directions={directionsTo(stay)} map={!stay.address ? stay.map : undefined} phone={stay.phone} />
       <Private lines={stay.private} has={stay.hasPrivate} unlocked={unlocked} />
     </Card>
   );
@@ -800,32 +803,27 @@ function WeatherTable({ weather, fmt, today }: { weather: GuideWeather; fmt: Fmt
   );
 }
 
-function Contact({ address, map, phone }: { address?: string; map?: string; phone?: string }) {
-  const { t } = useT();
-  if (!address && !map && !phone) return null;
+/** The address, for showing a taxi driver; tapping it opens Google Maps. */
+function Contact({ address, map }: { address?: string; map?: string }) {
+  if (!address) return null;
   return (
-    <div className="space-y-1">
-      {address && (
-        <a href={mapsUrl(map ? `${map} ${address}` : address)} target="_blank" rel="noreferrer" className="flex items-start gap-1.5 text-xs text-indigo-700 underline-offset-2 hover:underline">
-          <MapPin className="mt-px h-3.5 w-3.5 shrink-0" /> {address}
-        </a>
-      )}
-      {!address && map && (
-        <a href={mapsUrl(map)} target="_blank" rel="noreferrer" className="flex items-start gap-1.5 text-xs text-indigo-700 underline-offset-2 hover:underline">
-          <MapPin className="mt-px h-3.5 w-3.5 shrink-0" /> {t("Google Maps: {place}", { place: map })}
-        </a>
-      )}
-      {phone && (
-        <a href={telUrl(phone)} className="flex items-center gap-1.5 text-xs text-indigo-700">
-          <Phone className="h-3.5 w-3.5 shrink-0" /> {phone}
-        </a>
-      )}
-    </div>
+    <a
+      href={mapsUrl(map ? `${map} ${address}` : address)}
+      target="_blank"
+      rel="noreferrer"
+      className="flex items-start gap-1.5 text-xs text-ink-2 underline-offset-2 hover:underline"
+    >
+      <MapPin className="mt-px h-3.5 w-3.5 shrink-0 text-ink-3" /> {address}
+    </a>
   );
 }
 
-function Links({ links, directions }: { links: GuideLink[]; directions?: string | null }) {
+const CHIP = "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold";
+
+/** One row of tap targets: directions, map, call, then the item's own links. */
+function Links({ links, directions, map, phone }: { links: GuideLink[]; directions?: string | null; map?: string; phone?: string }) {
   const { t } = useT();
+  if (!links.length && !directions && !map && !phone) return null;
   return (
     <div className="flex flex-wrap gap-1.5 pt-0.5">
       {directions && (
@@ -833,9 +831,19 @@ function Links({ links, directions }: { links: GuideLink[]; directions?: string 
           href={directions}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-1 rounded-full bg-indigo-700 px-2 py-0.5 text-[11px] font-semibold text-white"
+          className={cx(CHIP, "bg-indigo-700 text-white")}
         >
           <Navigation className="h-3 w-3" /> {t("Directions")}
+        </a>
+      )}
+      {map && (
+        <a href={mapsUrl(map)} target="_blank" rel="noreferrer" className={cx(CHIP, "bg-surface text-indigo-700 ring-1 ring-indigo-200")} title={map}>
+          <MapPin className="h-3 w-3" /> {t("Map")}
+        </a>
+      )}
+      {phone && (
+        <a href={telUrl(phone)} className={cx(CHIP, "bg-surface text-indigo-700 ring-1 ring-indigo-200")} title={phone}>
+          <Phone className="h-3 w-3" /> {t("Call")}
         </a>
       )}
       {links.map((l) => (
@@ -844,7 +852,7 @@ function Links({ links, directions }: { links: GuideLink[]; directions?: string 
           href={l.url}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-[11px] font-medium text-indigo-700 ring-1 ring-indigo-200"
+          className={cx(CHIP, "bg-surface font-medium text-indigo-700 ring-1 ring-indigo-200")}
         >
           {l.label} <ExternalLink className="h-3 w-3" />
         </a>
@@ -942,10 +950,24 @@ const KIND_STYLE: Record<DayWeather["kind"], { label: string; cls: string }> = {
   estimate: { label: "Estimate", cls: "bg-stone-200 text-stone-700" },
 };
 
-function WeatherCard({ w }: { w: DayWeather }) {
+function WeatherCard({ w, compact }: { w: DayWeather; compact?: boolean }) {
   const { t } = useT();
   const Icon = WX_ICON[weatherCategory(w.code, w.text)];
   const k = KIND_STYLE[w.kind];
+  if (compact) {
+    return (
+      <div className="flex items-center gap-2 rounded-2xl bg-sky-50 px-2.5 py-2 ring-1 ring-sky-200" title={t(k.label)}>
+        <Icon className="h-5 w-5 shrink-0 text-sky-700" aria-hidden />
+        <div className="min-w-0 text-sky-950">
+          <p className="truncate text-xs font-bold">{w.place}</p>
+          <p className="tabular text-xs">
+            <b>{deg(w.hi)}</b> / {deg(w.lo)}
+            {w.pop !== null && w.pop > 0 && <span className="ml-1 text-[10px] text-sky-900/70">💧{w.pop}%</span>}
+          </p>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="flex items-center gap-3 rounded-2xl bg-sky-50 px-3 py-2 ring-1 ring-sky-200">
       <Icon className="h-6 w-6 shrink-0 text-sky-700" aria-hidden />
@@ -1024,8 +1046,8 @@ function DayMap({ day, stay, lastNight, desktop = false }: { day: GuideDay; stay
       )}
       {open && (
         <>
-          <TripMap routes={routes} height={desktop ? 520 : 300} />
-          <MapLegend color={dayColor(day.day)} />
+          <TripMap routes={routes} height={desktop ? 520 : 220} />
+          {desktop && <MapLegend color={dayColor(day.day)} />}
         </>
       )}
     </div>
@@ -1308,40 +1330,69 @@ function WhoChips({ who, className }: { who: string; className?: string }) {
 /** Pick whose plan to follow: other people's steps are dimmed and skipped by Now / Up next. */
 function PlanFor({ people, me, onPick }: { people: Person[]; me: Person | null; onPick: (id: string | null) => void }) {
   const { t } = useT();
+  const [open, setOpen] = useState(false);
+  const chip = (active: boolean) =>
+    cx(
+      "inline-flex shrink-0 items-center gap-1.5 rounded-full py-1 pl-1 pr-3 text-xs font-semibold ring-1",
+      active ? "bg-indigo-700 text-white ring-indigo-700" : "bg-surface text-ink-2 ring-line",
+    );
+  const everyoneIcon = (
+    <span className="grid h-6 w-6 place-items-center rounded-full bg-indigo-100 text-indigo-800">
+      <Users className="h-3.5 w-3.5" />
+    </span>
+  );
+  const pick = (id: string | null) => {
+    onPick(id);
+    setOpen(false);
+  };
   return (
     <div className="mt-3">
-      <p className="mb-1.5 px-1 text-xs font-semibold uppercase tracking-wider text-ink-3">{t("Show the plan for")}</p>
-      <div className="-mx-3 overflow-x-auto px-3 pb-1">
-        <div className="flex gap-1.5">
-          <button
-            onClick={() => onPick(null)}
-            aria-pressed={!me}
-            className={cx(
-              "inline-flex shrink-0 items-center gap-1.5 rounded-full py-1 pl-1 pr-3 text-xs font-semibold ring-1",
-              !me ? "bg-indigo-700 text-white ring-indigo-700" : "bg-surface text-ink-2 ring-line",
-            )}
-          >
-            <span className="grid h-6 w-6 place-items-center rounded-full bg-indigo-100 text-indigo-800">
-              <Users className="h-3.5 w-3.5" />
-            </span>
-            {t("Everyone")}
-          </button>
-          {people.map((p) => (
-            <button
-              key={p.id}
-              onClick={() => onPick(p.id)}
-              aria-pressed={me?.id === p.id}
-              className={cx(
-                "inline-flex shrink-0 items-center gap-1.5 rounded-full py-1 pl-1 pr-3 text-xs font-semibold ring-1",
-                me?.id === p.id ? "bg-indigo-700 text-white ring-indigo-700" : "bg-surface text-ink-2 ring-line",
-              )}
-            >
-              <Avatar person={p} size={24} className="ring-0" />
-              {p.name}
+      <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full items-center gap-2 px-1 text-left">
+        <span className="text-xs font-semibold uppercase tracking-wider text-ink-3">{t("Show the plan for")}</span>
+        <span className={chip(true)}>
+          {me ? <Avatar person={me} size={24} className="ring-0" /> : everyoneIcon}
+          {me ? me.name : t("Everyone")}
+        </span>
+        <ChevronDown className={cx("ml-auto h-4 w-4 text-ink-3 transition", open && "rotate-180")} />
+      </button>
+      {open && (
+        <div className="-mx-3 mt-2 overflow-x-auto px-3 pb-1">
+          <div className="flex gap-1.5">
+            <button onClick={() => pick(null)} aria-pressed={!me} className={chip(!me)}>
+              {everyoneIcon}
+              {t("Everyone")}
             </button>
-          ))}
+            {people.map((p) => (
+              <button key={p.id} onClick={() => pick(p.id)} aria-pressed={me?.id === p.id} className={chip(me?.id === p.id)}>
+                <Avatar person={p} size={24} className="ring-0" />
+                {p.name}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
+    </div>
+  );
+}
+
+/** Alternatives to a step ("or"), folded away until asked for. */
+function Options({ count, startOpen, children }: { count: number; startOpen: boolean; children: ReactNode }) {
+  const { t } = useT();
+  const [open, setOpen] = useState(startOpen);
+  useEffect(() => {
+    if (startOpen) setOpen(true);
+  }, [startOpen]);
+  return (
+    <div className="mt-1 rounded-xl bg-stone-50 ring-1 ring-line">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left text-[11px] font-semibold text-ink-2"
+      >
+        <span>{t(count === 1 ? "Or · 1 other option" : "Or · {n} other options", { n: count })}</span>
+        <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 transition", open && "rotate-180")} />
+      </button>
+      {open && <div className="divide-y divide-line border-t border-line px-2.5">{children}</div>}
     </div>
   );
 }

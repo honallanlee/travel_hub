@@ -9,7 +9,7 @@ import { Button, Card, Field, inputCls, SectionTitle } from "@/components/ui";
 import { useTreasurer } from "@/components/useTreasurer";
 import { api } from "@/lib/client";
 import { LanguageToggle, useT } from "@/lib/i18n";
-import { CURRENCIES, type Trip } from "@/lib/types";
+import { CURRENCIES, SPLIT_HINT, type SplitBy, type Trip } from "@/lib/types";
 
 const LIST_CACHE = "tms:trips";
 
@@ -28,6 +28,7 @@ export default function Home({ initial }: { initial?: { trips: Trip[]; storage: 
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState("");
   const [cur, setCur] = useState("JPY");
+  const [splitBy, setSplitBy] = useState<SplitBy>("person");
 
   const load = useCallback((haveCopy = false) => {
     api<{ trips: Trip[]; storage: string }>("/api/trips")
@@ -74,7 +75,7 @@ export default function Home({ initial }: { initial?: { trips: Trip[]; storage: 
     e.preventDefault();
     setBusy(true);
     try {
-      const trip = await api<Trip>("/api/trips", "POST", { name, base_currency: cur });
+      const trip = await api<Trip>("/api/trips", "POST", { name, base_currency: cur, split_by: splitBy });
       router.push(`/trips/${trip.id}`);
     } catch (e) {
       setErr((e as Error).message);
@@ -190,6 +191,12 @@ export default function Home({ initial }: { initial?: { trips: Trip[]; storage: 
                   {CURRENCIES.map((c) => (
                     <option key={c}>{c}</option>
                   ))}
+                </select>
+              </Field>
+              <Field label={t("Split \u201cEqually\u201d by")} hint={t(splitBy === "family" ? SPLIT_HINT.family : SPLIT_HINT.person)}>
+                <select className={inputCls} value={splitBy} onChange={(e) => setSplitBy(e.target.value as SplitBy)}>
+                  <option value="person">{t("Each traveller")}</option>
+                  <option value="family">{t("Each family")}</option>
                 </select>
               </Field>
               <Button type="submit" className="w-full" disabled={busy || !name.trim()}>

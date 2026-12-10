@@ -67,6 +67,37 @@ export function splitEqually(total: number, participantIds: string[], decimals =
   return participantIds.map((id, i) => ({ participant_id: id, share_amount_base: fromCents(cents[i]) }));
 }
 
+/**
+ * Each chosen traveller's weight for an "equal" split. Per person, everyone counts 1. Per family,
+ * each family among the chosen travellers gets one share, divided equally between its chosen
+ * members; a traveller with no family is a family of one.
+ */
+export function shareWeights(
+  participantIds: string[],
+  participants: { id: string; mini_group_id: string | null }[],
+  splitBy: "person" | "family" = "person",
+): number[] {
+  if (splitBy !== "family") return participantIds.map(() => 1);
+  const groupOf = new Map(participants.map((p) => [p.id, p.mini_group_id ?? `solo:${p.id}`]));
+  const key = (id: string) => groupOf.get(id) ?? `solo:${id}`;
+  const size = new Map<string, number>();
+  for (const id of participantIds) size.set(key(id), (size.get(key(id)) ?? 0) + 1);
+  return participantIds.map((id) => 1 / size.get(key(id))!);
+}
+
+/** "Equally" under the trip's rule: per traveller, or per family (see shareWeights). Keeps the given order. */
+export function splitEquallyBy(
+  total: number,
+  participantIds: string[],
+  participants: { id: string; mini_group_id: string | null }[],
+  splitBy: "person" | "family" = "person",
+  decimals = 2,
+): Split[] {
+  if (splitBy !== "family") return splitEqually(total, participantIds, decimals);
+  const cents = allocateCents(toCents(total), shareWeights(participantIds, participants, splitBy), stepFor(decimals));
+  return participantIds.map((id, i) => ({ participant_id: id, share_amount_base: fromCents(cents[i]) }));
+}
+
 /** Split a total proportionally to per-person weights (e.g. custom amounts typed in local currency). */
 export function splitByWeights(total: number, weights: Record<string, number>, decimals = 2): Split[] {
   const ids = Object.keys(weights).filter((id) => weights[id] > 0);

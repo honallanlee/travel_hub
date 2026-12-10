@@ -2,7 +2,7 @@
 import { AlertTriangle, Camera, ImageUp, Loader2, Plus, Receipt, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, compressImage, prepareImage } from "@/lib/client";
-import { computeLedger, currencyDecimals, formatMoney, round2, roundTo, splitByLineItems, splitByWeights, splitEqually, toCents } from "@/lib/settlement";
+import { computeLedger, currencyDecimals, formatMoney, round2, roundTo, shareWeights, splitByLineItems, splitByWeights, splitEquallyBy, toCents } from "@/lib/settlement";
 import { CATEGORIES, CURRENCIES, type OcrResult, type Split, type Transaction, type TripBundle, type TxType } from "@/lib/types";
 import { todayIn } from "@/lib/dates";
 import { itemText, needsTranslation } from "@/lib/itemText";
@@ -64,7 +64,14 @@ function initialState(state: TxModalState, bundle: TripBundle, timezone?: string
   const ids = tx.splits.map((s) => s.participant_id);
   const shares = tx.splits.map((s) => s.share_amount_base);
   const hasAssigned = tx.line_items?.some((li) => li.assignees?.length);
-  const isEqual = shares.length > 0 && Math.max(...shares) - Math.min(...shares) <= 0.011;
+  // "Equally" also covers a per-family equal split, when that is the trip's rule
+  const familyEqual =
+    bundle.trip.split_by === "family" &&
+    shares.length > 0 &&
+    splitEquallyBy(round2(shares.reduce((a, b) => a + b, 0)), ids, bundle.participants, "family", 2).every(
+      (s, i) => Math.abs(s.share_amount_base - shares[i]) <= 0.011 * Math.max(1, ids.length),
+    );
+  const isEqual = (shares.length > 0 && Math.max(...shares) - Math.min(...shares) <= 0.011) || familyEqual;
   const mode: SplitMode = hasAssigned ? "items" : isEqual || shares.length === 0 ? "equal" : "custom";
   return {
     type: tx.type,
@@ -106,6 +113,7 @@ export default function TransactionModal({
   const { t } = useT();
   const base = bundle.trip.base_currency;
   const people = bundle.participants;
+  const splitBy = bundle.trip.split_by === "family" ? "family" : "person";
   const nameOf = useMemo(() => Object.fromEntries(people.map((p) => [p.id, p.name])), [people]);
   const init = useMemo(() => initialState(state, bundle, timezone), []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -268,13 +276,20 @@ export default function TransactionModal({
   };
 
   // ---- split preview ------------------------------------------------------
+  // each ticked person's fraction under the per-family rule, e.g. "1/3", "1/6"
+  const fractionOf = useMemo(() => {
+    const order = people.map((p) => p.id).filter((id) => selected.includes(id));
+    const w = shareWeights(order, people, splitBy);
+    const sum = w.reduce((a, b) => a + b, 0);
+    return Object.fromEntries(order.map((id, i) => [id, fraction(w[i] / sum)]));
+  }, [people, selected, splitBy]);
   const splitResult = useMemo((): { splits: Split[]; problem: string | null; note?: string } => {
     if (isTransfer) return { splits: [], problem: null };
     if (amountBase <= 0) return { splits: [], problem: t("Enter an amount") };
     if (mode === "equal") {
       if (selected.length === 0) return { splits: [], problem: t("Pick at least one person") };
       const order = people.map((p) => p.id).filter((id) => selected.includes(id));
-      return { splits: splitEqually(amountBase, order, baseDec), problem: null };
+      return { splits: splitEquallyBy(amountBase, order, people, splitBy, baseDec), problem: null };
     }
     if (mode === "custom") {
       const weights: Record<string, number> = {};
@@ -824,7 +839,8 @@ export default function TransactionModal({
 
             {mode === "equal" && (
               <div className="rounded-2xl bg-surface ring-1 ring-line">
-                <div className="flex justify-end gap-3 border-b border-line px-3 py-1.5 text-xs font-medium text-brand">
+                <div className="flex items-center justify-end gap-3 border-b border-line px-3 py-1.5 text-xs font-medium text-brand">
+                  {splitBy === "family" && <span className="mr-auto text-ink-3">{t("One share per family")}</span>}
                   <button onClick={() => setSelected(people.map((p) => p.id))}>{t("All")}</button>
                   <button onClick={() => setSelected([])}>{t("None")}</button>
                 </div>
@@ -832,6 +848,9 @@ export default function TransactionModal({
                   <label key={p.id} className="flex items-center gap-3 px-3 py-2.5">
                     <input type="checkbox" className="h-5 w-5 accent-teal-700" checked={selected.includes(p.id)} onChange={() => setSelected((s) => toggle(s, p.id))} />
                     <span className="flex-1 text-sm">{p.name}</span>
+                    {splitBy === "family" && selected.includes(p.id) && fractionOf[p.id] && (
+                      <span className="tabular rounded-full bg-stone-100 px-1.5 py-0.5 text-[11px] text-ink-3">{fractionOf[p.id]}</span>
+                    )}
                     <span className="tabular text-sm text-ink-2">{selected.includes(p.id) ? formatMoney(shareOf(p.id), base) : "—"}</span>
                   </label>
                 ))}
@@ -1076,4 +1095,13 @@ function ItemsEditor({
       </div>
     </div>
   );
+}
+
+/** A share as a simple fraction ("1/3") when it is one, else a percentage. */
+function fraction(x: number): string {
+  for (let d = 1; d <= 24; d++) {
+    const n = Math.round(x * d);
+    if (n > 0 && Math.abs(n / d - x) < 1e-9) return n === d ? "1" : `${n}/${d}`;
+  }
+  return `${Math.round(x * 100)}%`;
 }

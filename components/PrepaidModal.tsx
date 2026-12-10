@@ -3,7 +3,7 @@ import { RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api } from "@/lib/client";
 import { useT } from "@/lib/i18n";
-import { formatMoney, round2 } from "@/lib/settlement";
+import { formatMoney, round2, splitEquallyBy } from "@/lib/settlement";
 import { CATEGORIES, CURRENCIES, PREPAID_STATUSES, type PrepaidItem, type PrepaidStatus, type TripBundle } from "@/lib/types";
 import type { RunMutation } from "./TripApp";
 import { Button, cx, Field, inputBase, inputCls, Modal } from "./ui";
@@ -40,6 +40,8 @@ export default function PrepaidModal({
     Object.fromEntries((item?.shares ?? []).map((s) => [s.participant_id, String(s.amount)])),
   );
   const [fill, setFill] = useState("");
+  const [splitTotal, setSplitTotal] = useState("");
+  const splitBy = bundle.trip.split_by === "family" ? "family" : "person";
   const [rateMsg, setRateMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -179,6 +181,32 @@ export default function PrepaidModal({
                 {t("Fill")}
               </Button>
             </span>
+          </div>
+          <div className="mb-1.5 flex items-center justify-end gap-1">
+            <input
+              type="number"
+              inputMode="decimal"
+              min="0"
+              className={cx(inputBase, "w-28 py-1 text-sm")}
+              placeholder={t("Total to split")}
+              value={splitTotal}
+              onChange={(e) => setSplitTotal(e.target.value)}
+              aria-label={t("Total to split")}
+            />
+            <Button
+              variant="secondary"
+              className="px-2 py-1 text-xs"
+              disabled={!(Number(splitTotal) > 0)}
+              onClick={() =>
+                setAmounts(
+                  Object.fromEntries(
+                    splitEquallyBy(Number(splitTotal), people.map((p) => p.id), people, splitBy, 2).map((s) => [s.participant_id, String(s.share_amount_base)]),
+                  ),
+                )
+              }
+            >
+              {t(splitBy === "family" ? "Split per family" : "Split equally")}
+            </Button>
           </div>
           <div className="divide-y divide-line rounded-xl bg-surface ring-1 ring-line">
             {people.map((p) => (

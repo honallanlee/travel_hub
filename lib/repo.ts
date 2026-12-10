@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { bundleToBackup } from "./backup";
 import { getStore } from "./db/store";
 import { allocateCents, currencyDecimals, fromCents, round2, roundTo, splitByLineItems, splitEqually, splitSharesBetweenParts, toCents } from "./settlement";
-import { PREPAID_STATUSES, type BudgetItem, type GuideItem, type GuideStay, type MediaItem, type MiniGroup, type Participant, type PrepaidItem, type PrepaidStatus, type Split, type StorageUsage, type Transaction, type Trip, type TripBackup, type TripBundle, type TripGuide } from "./types";
+import { PREPAID_STATUSES, type BudgetItem, type GuideItem, type GuideStay, type MediaItem, type MiniGroup, type Participant, type PrepaidItem, type PrepaidStatus, type Split, type SplitBy, type StorageUsage, type Transaction, type Trip, type TripBackup, type TripBundle, type TripGuide } from "./types";
 import * as v from "./validation";
 import { ValidationError } from "./validation";
 
@@ -22,7 +22,7 @@ const n = (x: unknown) => Number(x ?? 0);
 export type TripRow = Trip & { lock_hash?: string | null; lock_version?: number | null };
 
 /** Strip lock secrets before a trip leaves the server. */
-export const publicTrip = ({ lock_hash: _h, lock_version: _v, ...t }: TripRow): Trip => ({ ...t, locked: !!t.locked });
+export const publicTrip = ({ lock_hash: _h, lock_version: _v, ...t }: TripRow): Trip => ({ ...t, locked: !!t.locked, split_by: t.split_by === "family" ? "family" : "person" });
 
 export async function listTripRows(): Promise<TripRow[]> {
   const trips = await db().select<TripRow>("trips");
@@ -84,10 +84,19 @@ export async function getTripBundle(id: string): Promise<TripBundle> {
   };
 }
 
+function splitByOf(x: unknown): SplitBy {
+  if (x === "person" || x === "family") return x;
+  throw new ValidationError('split_by must be "person" or "family"');
+}
+
 export async function createTrip(body: unknown): Promise<Trip> {
   const o = v.obj(body);
   const [trip] = await db().insert<TripRow>("trips", [
-    { name: v.str(o.name, "name", { max: 120 }), base_currency: v.currency(o.base_currency ?? "JPY", "base_currency") },
+    {
+      name: v.str(o.name, "name", { max: 120 }),
+      base_currency: v.currency(o.base_currency ?? "JPY", "base_currency"),
+      ...(o.split_by !== undefined ? { split_by: splitByOf(o.split_by) } : {}),
+    },
   ]);
   return publicTrip(trip);
 }
@@ -97,6 +106,7 @@ export async function updateTrip(id: string, body: unknown): Promise<Trip> {
   const patch: Record<string, unknown> = {};
   if (o.name !== undefined) patch.name = v.str(o.name, "name", { max: 120 });
   if (o.base_currency !== undefined) patch.base_currency = v.currency(o.base_currency, "base_currency");
+  if (o.split_by !== undefined) patch.split_by = splitByOf(o.split_by);
   const t = await db().update<TripRow>("trips", id, patch);
   if (!t) throw new NotFoundError("Trip not found");
   return publicTrip(t);
@@ -682,7 +692,7 @@ export async function importTrip(body: unknown): Promise<Trip> {
   if (src.transactions.length > 5000 || src.participants.length > 200) throw new ValidationError("Backup is too large");
 
   const tripIn = v.obj(src.trip);
-  const trip = await createTrip({ name: `${v.str(tripIn.name, "trip.name", { max: 100 })} (restored)`, base_currency: tripIn.base_currency });
+  const trip = await createTrip({ name: `${v.str(tripIn.name, "trip.name", { max: 100 })} (restored)`, base_currency: tripIn.base_currency, ...(tripIn.split_by === "family" ? { split_by: "family" } : {}) });
   try {
     const groupMap = new Map<string, string>();
     for (const g of src.mini_groups) groupMap.set(String(g.id), (await createMiniGroup({ trip_id: trip.id, name: g.name })).id);

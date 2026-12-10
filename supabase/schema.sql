@@ -166,6 +166,8 @@ ALTER TABLE prepaid_items ALTER COLUMN exchange_rate_to_base TYPE NUMERIC(20, 10
 ALTER TABLE trips ADD COLUMN IF NOT EXISTS locked BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE trips ADD COLUMN IF NOT EXISTS lock_hash TEXT;
 ALTER TABLE trips ADD COLUMN IF NOT EXISTS lock_version INTEGER NOT NULL DEFAULT 0;
+-- How "Equally" divides a cost: per traveller, or per family (mini-group) then equally inside it
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS split_by TEXT NOT NULL DEFAULT 'person' CHECK (split_by IN ('person', 'family'));
 
 CREATE TABLE IF NOT EXISTS trip_passkeys (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

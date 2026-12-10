@@ -381,6 +381,7 @@ export default function TripApp({
           {tab === "guide" && guide && (
             <GuideTab
               tripId={tripId}
+              people={bundle.participants}
               onRefresh={loadGuide}
               guide={guide}
               unlocked={tr.unlocked}

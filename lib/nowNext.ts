@@ -132,11 +132,12 @@ const OPEN_ENDED = 120;
 
 export const hhmm = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 
-export function nowAndNext(guide: TripGuide, at: Date = new Date()): NowNext {
+/** `keep` leaves out steps that aren't for the traveller whose plan is being viewed. */
+export function nowAndNext(guide: TripGuide, at: Date = new Date(), keep?: (item: GuideItem) => boolean): NowNext {
   const { date, minutes } = clockIn(guide.timezone, at);
   const clock = hhmm(minutes);
   const t = dayMin(date) + minutes;
-  const entries = planEntries(guide);
+  const entries = planEntries(guide).filter((e) => !keep || keep(e.item));
   const stayOf = (key?: string) => (key ? guide.stays.find((s) => s.key === key) : undefined);
   const startsIn = Math.round((Date.parse(guide.startDate) - Date.parse(date)) / 86_400_000);
   if (!entries.length) return { phase: date < guide.startDate ? "before" : date > guide.endDate ? "after" : "during", startsIn, now: null, next: null, nextIn: null, clock };

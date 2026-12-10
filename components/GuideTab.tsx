@@ -36,11 +36,12 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "@/lib/client";
 import { downloadFile } from "@/lib/client";
 import { useT } from "@/lib/i18n";
-import type { GuideDay, GuideItem, GuideItemKind, GuideLink, GuideStay, GuideWeather, TripGuide } from "@/lib/types";
+import type { GuideDay, GuideItem, GuideItemKind, GuideLink, GuideStay, GuideWeather, Participant, TripGuide } from "@/lib/types";
+import { isFor, parseWho } from "@/lib/who";
 import { weatherCategory, weatherForDay, type DayWeather, type LiveDay, type LiveWeather } from "@/lib/weather";
 import { todayIn } from "@/lib/dates";
 import { directionsTo, hhmm, nowAndNext, type NowNext, type PlanEntry } from "@/lib/nowNext";
@@ -51,7 +52,11 @@ import TripMap, { MapLegend } from "./TripMap";
 import { useDesktop } from "@/lib/useDesktop";
 import { dayColor, dayStops, hasDayMap, mapsSearchUrl, missingPins, tripStops, type MapStop } from "@/lib/mapPoints";
 import GuideEditor, { editGuide, isRedacted, itemList, type GuideTarget } from "./GuideEditor";
-import { Button, Card, cx, SectionTitle } from "./ui";
+import { Avatar, Button, Card, cx, SectionTitle } from "./ui";
+
+type Person = Pick<Participant, "id" | "name" | "avatar_media_id">;
+/** The trip's travellers, and whose plan is being viewed (null = everyone). */
+const PeopleCtx = createContext<{ people: Person[]; me: Person | null }>({ people: [], me: null });
 
 const KIND: Record<GuideItemKind, { icon: LucideIcon; cls: string }> = {
   flight: { icon: Plane, cls: "bg-sky-50 text-sky-700" },
@@ -138,7 +143,9 @@ export default function GuideTab({
   canEdit,
   onSave,
   onRefresh,
+  people = [],
 }: {
+  people?: Person[];
   tripId: string;
   /** reload the guide (after map pins were added on the server) */
   onRefresh?: () => void;
@@ -156,7 +163,28 @@ export default function GuideTab({
   const [editing, setEditing] = useState(false);
   const [target, setTarget] = useState<GuideTarget | null>(null);
   const live = useLiveWeather(guide);
-  const nn = useNowNext(guide);
+  const meKey = `tms:guide-me:${tripId}`;
+  const [meId, setMeId] = useState<string | null>(null);
+  useEffect(() => {
+    try {
+      setMeId(localStorage.getItem(meKey));
+    } catch {}
+  }, [meKey]);
+  const pickMe = (id: string | null) => {
+    setMeId(id);
+    try {
+      if (id) localStorage.setItem(meKey, id);
+      else localStorage.removeItem(meKey);
+    } catch {}
+  };
+  const me = people.find((p) => p.id === meId) ?? null;
+  // only offer "whose plan" when the guide actually names travellers on some steps
+  const splitPlan = useMemo(
+    () => people.length > 1 && guide.days.some((d) => d.items.some((it) => [it, ...(it.options ?? [])].some((x) => parseWho(x.who, people).ids.size > 0))),
+    [guide, people],
+  );
+  const peopleCtx = useMemo(() => ({ people, me: splitPlan ? me : null }), [people, me, splitPlan]);
+  const nn = useNowNext(guide, peopleCtx.me ? (it) => isFor(it.who, people, peopleCtx.me!.id) : undefined, peopleCtx.me?.id);
   /** item to scroll to and flash after "Show in itinerary" */
   const [focus, setFocus] = useState<{ day: number; index: number; at: number } | null>(null);
   const goTo = (dayNo: number, index?: number) => {
@@ -209,6 +237,7 @@ export default function GuideTab({
   const stayFor = (key?: string) => guide.stays.find((s) => s.key === key);
 
   return (
+    <PeopleCtx.Provider value={peopleCtx}>
     <div>
       <Card className="overflow-hidden">
         <div className="bg-gradient-to-br from-indigo-700 to-sky-800 p-4 text-white">
@@ -276,6 +305,7 @@ export default function GuideTab({
 
       {section === "days" && current && (
         <>
+          {splitPlan && <PlanFor people={people} me={peopleCtx.me} onPick={pickMe} />}
           <NowNextCard nn={nn} guide={guide} fmt={fmt} onGo={goTo} />
           <div className="-mx-3 mt-3 overflow-x-auto px-3 pb-1">
             <div className="flex gap-1.5">
@@ -432,6 +462,7 @@ export default function GuideTab({
 
       {target && <GuideEditor guide={guide} target={target} onCancel={() => setTarget(null)} onSave={onSave} />}
     </div>
+    </PeopleCtx.Provider>
   );
 }
 
@@ -591,6 +622,8 @@ function ItemRow({
   option?: number;
 }) {
   const { t } = useT();
+  const { people, me } = useContext(PeopleCtx);
+  const notMine = !!me && !isFor(item.who, people, me.id);
   const k = KIND[item.kind] ?? KIND.note;
   const Icon = k.icon;
   const canEdit = ctx && list !== undefined && index !== undefined;
@@ -601,13 +634,14 @@ function ItemRow({
     });
 
   return (
-    <div className={cx("flex gap-3", nested ? "py-2" : "px-3 py-3")}>
+    <div className={cx("flex gap-3", nested ? "py-2" : "px-3 py-3", notMine && "opacity-45")}>
       <div className={cx("grid shrink-0 place-items-center rounded-xl", nested ? "h-7 w-7" : "h-9 w-9", k.cls)}>
         <Icon className={nested ? "h-3.5 w-3.5" : "h-4 w-4"} aria-hidden />
       </div>
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
+            {notMine && <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">{t("Not in {name}'s plan", { name: me!.name })}</p>}
             {item.time && <p className="tabular text-xs font-semibold text-indigo-700">{item.time}</p>}
             <p className={cx("font-semibold leading-snug", nested ? "text-xs" : "text-sm")}>
               {pins?.map((n) => (
@@ -642,7 +676,7 @@ function ItemRow({
             />
           )}
         </div>
-        {item.who && <p className="inline-block rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-800">{item.who}</p>}
+        {item.who && <WhoChips who={item.who} />}
         {item.detail && <p className="text-xs leading-relaxed text-ink-2">{item.detail}</p>}
         {(item.duration || item.cost) && (
           <p className="tabular text-xs text-ink-3">{[item.duration, item.cost ? yen(item.cost) : null].filter(Boolean).join(" · ")}</p>
@@ -691,7 +725,7 @@ function StayCard({ stay, unlocked, fmt, controls }: { stay: GuideStay; unlocked
             {t(stay.nights.length === 1 ? "{n} night" : "{n} nights", { n: stay.nights.length })}:{" "}
             {stay.nights.map((n) => fmt(n, { day: "numeric", month: "short", weekday: "short" })).join(" · ")}
           </p>
-          {stay.who && <p className="mt-1 inline-block rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-800">{stay.who}</p>}
+          {stay.who && <WhoChips who={stay.who} className="mt-1" />}
         </div>
         {controls}
       </div>
@@ -1098,7 +1132,7 @@ function PinList({ routes }: { routes: { day: number; color: string; stops: MapS
 // --- now & next --------------------------------------------------------------
 
 /** Where the trip is right now and what comes next, refreshed every 30 seconds. */
-function useNowNext(guide: TripGuide): NowNext {
+function useNowNext(guide: TripGuide, keep?: (item: GuideItem) => boolean, keepKey?: string): NowNext {
   const [tick, setTick] = useState(0);
   useEffect(() => {
     const bump = () => setTick((n) => n + 1);
@@ -1110,7 +1144,7 @@ function useNowNext(guide: TripGuide): NowNext {
     };
   }, []);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => nowAndNext(guide), [guide, tick]);
+  return useMemo(() => nowAndNext(guide, new Date(), keep), [guide, tick, keepKey]);
 }
 
 function NowNextCard({ nn, guide, fmt, onGo }: { nn: NowNext; guide: TripGuide; fmt: Fmt; onGo: (day: number, index?: number) => void }) {
@@ -1236,6 +1270,77 @@ function NowStay({ stay, sub, onShow }: { stay: GuideStay; sub: string; onShow: 
         </p>
         <p className="text-sm font-semibold leading-snug">{stay.name}</p>
         <NowActions directions={directionsTo(stay)} onShow={onShow} />
+      </div>
+    </div>
+  );
+}
+
+// --- who -----------------------------------------------------------------------
+
+/** "Alex + Sam · Jo + Kim" as faces and names, one pill per party. */
+function WhoChips({ who, className }: { who: string; className?: string }) {
+  const { people, me } = useContext(PeopleCtx);
+  const { groups, ids } = parseWho(who, people);
+  if (!ids.size) {
+    return <p className={cx("inline-block rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-800", className)}>{who}</p>;
+  }
+  return (
+    <div className={cx("flex flex-wrap gap-1", className)} title={who}>
+      {groups.map((g, i) => (
+        <span key={i} className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-full bg-indigo-50 py-0.5 pl-0.5 pr-2 text-[11px] font-medium text-indigo-800">
+          {g.people.map((p) => (
+            <span key={p.id} className={cx("inline-flex items-center gap-1 rounded-full", me?.id === p.id && "bg-indigo-700 pr-1.5 text-white")}>
+              <Avatar person={p} size={18} className="ring-1" />
+              {p.name}
+            </span>
+          ))}
+          {g.other.map((o) => (
+            <span key={o} className={g.people.length ? "" : "pl-1.5"}>
+              {o}
+            </span>
+          ))}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** Pick whose plan to follow: other people's steps are dimmed and skipped by Now / Up next. */
+function PlanFor({ people, me, onPick }: { people: Person[]; me: Person | null; onPick: (id: string | null) => void }) {
+  const { t } = useT();
+  return (
+    <div className="mt-3">
+      <p className="mb-1.5 px-1 text-xs font-semibold uppercase tracking-wider text-ink-3">{t("Show the plan for")}</p>
+      <div className="-mx-3 overflow-x-auto px-3 pb-1">
+        <div className="flex gap-1.5">
+          <button
+            onClick={() => onPick(null)}
+            aria-pressed={!me}
+            className={cx(
+              "inline-flex shrink-0 items-center gap-1.5 rounded-full py-1 pl-1 pr-3 text-xs font-semibold ring-1",
+              !me ? "bg-indigo-700 text-white ring-indigo-700" : "bg-surface text-ink-2 ring-line",
+            )}
+          >
+            <span className="grid h-6 w-6 place-items-center rounded-full bg-indigo-100 text-indigo-800">
+              <Users className="h-3.5 w-3.5" />
+            </span>
+            {t("Everyone")}
+          </button>
+          {people.map((p) => (
+            <button
+              key={p.id}
+              onClick={() => onPick(p.id)}
+              aria-pressed={me?.id === p.id}
+              className={cx(
+                "inline-flex shrink-0 items-center gap-1.5 rounded-full py-1 pl-1 pr-3 text-xs font-semibold ring-1",
+                me?.id === p.id ? "bg-indigo-700 text-white ring-indigo-700" : "bg-surface text-ink-2 ring-line",
+              )}
+            >
+              <Avatar person={p} size={24} className="ring-0" />
+              {p.name}
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   );

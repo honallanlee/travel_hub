@@ -302,7 +302,7 @@ export default function GuideTab({
               )}
             </div>
           )}
-          <NowNextCard nn={nn} guide={guide} fmt={fmt} onGo={goTo} />
+          <NowNextCard nn={nn} guide={guide} fmt={fmt} onGo={goTo} onStays={() => pickSection("stays")} />
           <div className="-mx-3 mt-3 overflow-x-auto px-3 pb-1">
             <div className="flex gap-1.5">
               {guide.days.map((d) => (
@@ -1165,7 +1165,19 @@ function useNowNext(guide: TripGuide, keep?: (item: GuideItem) => boolean, keepK
   return useMemo(() => nowAndNext(guide, new Date(), keep), [guide, tick, keepKey]);
 }
 
-function NowNextCard({ nn, guide, fmt, onGo }: { nn: NowNext; guide: TripGuide; fmt: Fmt; onGo: (day: number, index?: number) => void }) {
+function NowNextCard({
+  nn,
+  guide,
+  fmt,
+  onGo,
+  onStays,
+}: {
+  nn: NowNext;
+  guide: TripGuide;
+  fmt: Fmt;
+  onGo: (day: number, index?: number) => void;
+  onStays: () => void;
+}) {
   const { t } = useT();
   if (nn.phase === "after" || (!nn.now && !nn.next)) return null;
   const today = todayIn(guide.timezone);
@@ -1210,12 +1222,10 @@ function NowNextCard({ nn, guide, fmt, onGo }: { nn: NowNext; guide: TripGuide; 
           />
         )}
         {nn.now?.type === "stay" && (
-          <NowStay
-            stay={nn.now.stay}
-            sub={nn.now.why === "tonight" ? t("Tonight") : t("Last night's hotel")}
-            onShow={() => nn.now?.type === "stay" && onGo(nn.now.dayNo)}
-          />
+          <NowStay stay={nn.now.stay} label={t("Now")} sub={nn.now.why === "tonight" ? t("Tonight") : t("Last night's hotel")} onShow={onStays} />
         )}
+        {/* tonight's hotel goes before Up next when that is tomorrow, after it when it is still today */}
+        {nn.tonight && nn.next?.date !== today && <NowStay stay={nn.tonight.stay} label={t("Tonight")} sub={t("Hotel")} onShow={onStays} />}
         {nn.next && (
           <NowRow
             label={nn.phase === "before" ? t("First up") : t("Up next")}
@@ -1225,6 +1235,7 @@ function NowNextCard({ nn, guide, fmt, onGo }: { nn: NowNext; guide: TripGuide; 
             onShow={() => nn.next && onGo(nn.next.dayNo, nn.next.index)}
           />
         )}
+        {nn.tonight && nn.next?.date === today && <NowStay stay={nn.tonight.stay} label={t("Tonight")} sub={t("Hotel")} onShow={onStays} />}
       </div>
     </Card>
   );
@@ -1275,19 +1286,41 @@ function NowRow({ label, tone, entry, sub, onShow }: { label: string; tone: "now
   );
 }
 
-function NowStay({ stay, sub, onShow }: { stay: GuideStay; sub: string; onShow: () => void }) {
+function NowStay({ stay, label, sub, onShow }: { stay: GuideStay; label: string; sub: string; onShow: () => void }) {
   const { t } = useT();
+  const directions = directionsTo(stay);
   return (
-    <div className="flex gap-3 px-3 py-2.5">
+    <div className="flex gap-3 bg-rose-50/40 px-3 py-2.5">
       <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-rose-50 text-rose-700">
         <BedDouble className="h-4 w-4" aria-hidden />
       </div>
       <div className="min-w-0 flex-1">
-        <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
-          {t("Now")} <span className="font-medium normal-case tracking-normal text-ink-3">· {sub}</span>
+        <p className="text-[10px] font-bold uppercase tracking-wider text-rose-700">
+          {label} <span className="font-medium normal-case tracking-normal text-ink-3">· {sub}</span>
         </p>
         <p className="text-sm font-semibold leading-snug">{stay.name}</p>
-        <NowActions directions={directionsTo(stay)} onShow={onShow} />
+        {stay.checkIn && <p className="text-xs text-ink-3">{t("Check-in {time}", { time: stay.checkIn })}</p>}
+        {stay.address && <p className="text-xs text-ink-2">{stay.address}</p>}
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {directions && (
+            <a href={directions} target="_blank" rel="noreferrer" className={cx(CHIP, "bg-indigo-700 text-white")}>
+              <Navigation className="h-3 w-3" /> {t("Directions")}
+            </a>
+          )}
+          {stay.phone && (
+            <a href={telUrl(stay.phone)} className={cx(CHIP, "bg-surface text-indigo-700 ring-1 ring-indigo-200")} title={stay.phone}>
+              <Phone className="h-3 w-3" /> {t("Call")}
+            </a>
+          )}
+          <button onClick={onShow} className={cx(CHIP, "bg-surface text-indigo-700 ring-1 ring-indigo-200")}>
+            <BedDouble className="h-3 w-3" /> {t("Hotel details")}
+          </button>
+          {stay.links?.map((l) => (
+            <a key={l.url} href={l.url} target="_blank" rel="noreferrer" className={cx(CHIP, "bg-surface font-medium text-indigo-700 ring-1 ring-indigo-200")}>
+              {l.label} <ExternalLink className="h-3 w-3" />
+            </a>
+          ))}
+        </div>
       </div>
     </div>
   );

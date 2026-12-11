@@ -82,3 +82,22 @@ describe("directionsTo", () => {
     expect(directionsTo({})).toBeNull();
   });
 });
+
+describe("tonight's hotel", () => {
+  it("shows during the day's last step", () => {
+    const r = nowAndNext(guide, at("2030-03-01T19:30"));
+    expect(r.now?.type === "item" && r.now.entry.item.title).toBe("Dinner");
+    expect(r.tonight?.stay.name).toBe("Hotel One");
+  });
+  it("shows in the evening even with more steps to come", () => {
+    const r = nowAndNext(guide, at("2030-03-01T17:30"));
+    expect(r.now?.type === "item" && r.now.entry.item.title).toBe("Walk about");
+    expect(r.tonight?.stay.name).toBe("Hotel One");
+  });
+  it("not earlier in the day, and not twice once the hotel is Now", () => {
+    expect(nowAndNext(guide, at("2030-03-01T15:20")).tonight).toBeNull();
+    const late = nowAndNext(guide, at("2030-03-01T23:30"));
+    expect(late.now?.type).toBe("stay");
+    expect(late.tonight).toBeNull();
+  });
+});

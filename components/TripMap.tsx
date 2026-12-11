@@ -31,11 +31,25 @@ export default function TripMap({
   height = 300,
   expandable = true,
   className,
+  preview = false,
+  onOpen,
+  cooperative = false,
+  focus = null,
+  fill = false,
 }: {
   routes: MapRoute[];
   height?: number;
   expandable?: boolean;
   className?: string;
+  /** a still picture of the route: the page scrolls over it, and tapping it calls onOpen */
+  preview?: boolean;
+  onOpen?: () => void;
+  /** on touch screens one finger scrolls the page and two fingers move the map */
+  cooperative?: boolean;
+  /** stop number to zoom to and open (changes to `at` re-trigger it) */
+  focus?: { n: number; at: number } | null;
+  /** fill the parent's height instead of a fixed height */
+  fill?: boolean;
 }) {
   const { t } = useT();
   const el = useRef<HTMLDivElement>(null);
@@ -45,6 +59,8 @@ export default function TripMap({
   const [locating, setLocating] = useState(false);
   const [locErr, setLocErr] = useState<string | null>(null);
   const [big, setBig] = useState(false);
+  const [hint, setHint] = useState(false);
+  const byNumber = useRef(new Map<number, Leaflet.Marker>());
 
   // Create the map once.
   useEffect(() => {
@@ -58,8 +74,31 @@ export default function TripMap({
       await import("leaflet.markercluster");
       if (cancelled || !el.current || map.current) return;
       L.current = lf;
-      const m = lf.map(el.current, { zoomControl: false, attributionControl: true, scrollWheelZoom: false });
-      lf.control.zoom({ position: "bottomleft" }).addTo(m);
+      const coarse = window.matchMedia?.("(pointer: coarse)").matches ?? false;
+      const twoFinger = cooperative && coarse;
+      const m = lf.map(el.current, {
+        zoomControl: false,
+        attributionControl: !preview,
+        scrollWheelZoom: false,
+        // still preview: no gestures at all, so the page scrolls straight over it
+        ...(preview ? { dragging: false, touchZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false } : {}),
+        // two-finger mode: one finger scrolls the page (touch-action pan-x pan-y); a pinch moves and zooms
+        ...(twoFinger ? { dragging: false } : {}),
+      });
+      if (!preview) lf.control.zoom({ position: "bottomleft" }).addTo(m);
+      if (twoFinger) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        el.current.addEventListener(
+          "touchmove",
+          (e) => {
+            if (e.touches.length !== 1) return;
+            setHint(true);
+            clearTimeout(timer);
+            timer = setTimeout(() => setHint(false), 1400);
+          },
+          { passive: true },
+        );
+      }
       lf.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
         maxZoom: 19,
         crossOrigin: true, // so the service worker can keep tiles for offline use
@@ -155,7 +194,9 @@ export default function TripMap({
     if (!lf || !m) return;
     const pts = routes.flatMap((r) => boundsStops(r.stops)).map((s) => [s.lat, s.lon] as [number, number]);
     // Room for the zoom buttons (bottom-left) and "Me" / size buttons (top-right).
-    const pad = { paddingTopLeft: [36, 56] as [number, number], paddingBottomRight: [48, 44] as [number, number] };
+    const pad = preview
+      ? { paddingTopLeft: [16, 16] as [number, number], paddingBottomRight: [16, 34] as [number, number] }
+      : { paddingTopLeft: [36, 56] as [number, number], paddingBottomRight: [48, 44] as [number, number] };
     if (pts.length === 1) m.setView(pts[0], 14);
     else if (pts.length > 1) m.fitBounds(lf.latLngBounds(pts), { ...pad, maxZoom: 15 });
     else m.setView([20, 0], 2);
@@ -169,6 +210,7 @@ export default function TripMap({
     g.lines.clearLayers();
     g.stops.clearLayers();
     g.hotels.clearLayers();
+    byNumber.current.clear();
     const multi = routes.length > 1;
     for (const r of routes) {
       let prevStop: MapStop | undefined;
@@ -191,6 +233,7 @@ export default function TripMap({
           lf.marker([s.lat, s.lon], { icon, title: s.title, zIndexOffset: 1000, opacity: s.role === "start" ? 0.75 : 1 })
             .bindPopup(() => popup(s))
             .addTo(g.hotels);
+          if (preview) g.hotels.eachLayer((l) => l.unbindPopup?.());
           return;
         }
         const flight = s.role.startsWith("flight");
@@ -204,13 +247,32 @@ export default function TripMap({
         });
         const prev = prevStop;
         const mk = lf.marker([s.lat, s.lon], { icon, title: s.title, color: r.color } as Leaflet.MarkerOptions & { color: string });
-        mk.bindPopup(() => popup(s, prev));
+        if (!preview) mk.bindPopup(() => popup(s, prev));
         mk.addTo(g.stops);
+        if (!flight && !multi && !byNumber.current.has(s.n)) byNumber.current.set(s.n, mk);
         if (!flight) prevStop = s;
       });
     }
     fit();
+    showFocus();
   }
+
+  /** zoom to the focused stop, opening its pin group if needed, and show its popup */
+  function showFocus() {
+    const mk = focus ? byNumber.current.get(focus.n) : undefined;
+    const g = layers.current as unknown as { stops: { zoomToShowLayer?: (l: Leaflet.Layer, cb: () => void) => void } } | null;
+    if (!mk || !g || !map.current) return;
+    const open = () => {
+      map.current?.setView(mk.getLatLng(), Math.max(map.current.getZoom(), 15));
+      mk.openPopup();
+    };
+    if (g.stops.zoomToShowLayer) g.stops.zoomToShowLayer(mk, open);
+    else open();
+  }
+
+  useEffect(() => {
+    showFocus();
+  }, [focus?.n, focus?.at]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const locate = () => {
     if (!navigator.geolocation) return setLocErr(t("Location isn't available on this device"));
@@ -239,9 +301,27 @@ export default function TripMap({
   };
 
   return (
-    <div className={cx("relative isolate overflow-hidden rounded-2xl ring-1 ring-line", className)}>
-      <div ref={el} style={{ height: big ? Math.max(520, height) : height }} className="z-0 w-full bg-stone-100" aria-label={t("Map")} role="region" />
-      <div className="absolute right-2.5 top-2.5 z-[400] flex gap-1.5">
+    <div className={cx("relative isolate overflow-hidden", !fill && "rounded-2xl ring-1 ring-line", className)}>
+      <div
+        ref={el}
+        style={fill ? undefined : { height: big ? Math.max(520, height) : height }}
+        className={cx("z-0 w-full bg-stone-100", fill && "h-full")}
+        aria-label={t("Map")}
+        role="region"
+      />
+      {preview && (
+        <button onClick={onOpen} className="absolute inset-0 z-[400] flex items-end justify-center pb-2" aria-label={t("Open the map")}>
+          <span className="flex items-center gap-1 rounded-full bg-white/95 px-3 py-1 text-xs font-semibold text-indigo-700 shadow ring-1 ring-black/10">
+            <Maximize2 className="h-3.5 w-3.5" /> {t("Tap to open the map")}
+          </span>
+        </button>
+      )}
+      {hint && (
+        <p className="pointer-events-none absolute inset-0 z-[450] grid place-items-center bg-black/35 px-6 text-center text-sm font-semibold text-white">
+          {t("Use two fingers to move the map")}
+        </p>
+      )}
+      <div className={cx("absolute right-2.5 top-2.5 z-[400] flex gap-1.5", preview && "hidden")}>
         <button
           onClick={locate}
           disabled={locating}

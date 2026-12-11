@@ -503,6 +503,13 @@ function DayView({
   }, [day, stay, lastNight]);
   const forecast = weatherForDay(weather, live, day.date, day.weatherPlaces ?? []);
   const desktop = useDesktop();
+  // map focus from a tapped pin number; on phones it also opens the full-screen map
+  const [mapFocus, setMapFocus] = useState<{ n: number; at: number } | null>(null);
+  const [fullMap, setFullMap] = useState(false);
+  const showPin = (n: number) => {
+    setMapFocus({ n, at: Date.now() });
+    if (!desktop) setFullMap(true);
+  };
   const listRef = useRef<HTMLDivElement>(null);
   const [flash, setFlash] = useState<number | null>(null);
   useEffect(() => {
@@ -523,7 +530,18 @@ function DayView({
           ))}
         </div>
       )}
-      <DayMap day={day} stay={stay} lastNight={lastNight} desktop={desktop} />
+      <DayMap
+        day={day}
+        stay={stay}
+        lastNight={lastNight}
+        desktop={desktop}
+        focus={mapFocus}
+        full={fullMap}
+        onFull={(open) => {
+          setFullMap(open);
+          if (!open) setMapFocus(null);
+        }}
+      />
     </>
   );
 
@@ -562,7 +580,7 @@ function DayView({
                 {i === nowIndex ? t("Now") : t("Up next")}
               </p>
             )}
-            <ItemRow item={it} unlocked={unlocked} ctx={ctx} list={day.day} index={i} count={day.items.length} pins={pinNos.get(i)} color={dayColor(day.day)} />
+            <ItemRow item={it} unlocked={unlocked} ctx={ctx} list={day.day} index={i} count={day.items.length} pins={pinNos.get(i)} color={dayColor(day.day)} onPin={showPin} />
           </div>
         ))}
         {day.items.length === 0 && <p className="p-4 text-center text-sm text-ink-3">{t("Nothing planned yet.")}</p>}
@@ -604,10 +622,13 @@ function ItemRow({
   option,
   pins,
   color,
+  onPin,
 }: {
   item: GuideItem;
   /** numbers of this item's pins on the day map */
   pins?: number[];
+  /** show this pin on the map */
+  onPin?: (n: number) => void;
   color?: string;
   unlocked: boolean;
   nested?: boolean;
@@ -640,16 +661,30 @@ function ItemRow({
             {notMine && <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">{t("Not in {name}'s plan", { name: me!.name })}</p>}
             {item.time && <p className="tabular text-xs font-semibold text-indigo-700">{item.time}</p>}
             <p className={cx("font-semibold leading-snug", nested ? "text-xs" : "text-sm")}>
-              {pins?.map((n) => (
-                <span
-                  key={n}
-                  className="mr-1 inline-grid h-4 min-w-4 place-items-center rounded-full px-1 align-[1px] text-[10px] font-bold text-white"
-                  style={{ background: color }}
-                  title={t("Pin {n} on the map", { n })}
-                >
-                  {n}
-                </span>
-              ))}
+              {pins?.map((n) =>
+                onPin ? (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => onPin(n)}
+                    className="relative mr-1 inline-grid h-5 min-w-5 place-items-center rounded-full px-1 align-[1px] text-[11px] font-bold text-white shadow-sm after:absolute after:-inset-2 after:content-['']"
+                    style={{ background: color }}
+                    title={t("Show pin {n} on the map", { n })}
+                    aria-label={t("Show pin {n} on the map", { n })}
+                  >
+                    {n}
+                  </button>
+                ) : (
+                  <span
+                    key={n}
+                    className="mr-1 inline-grid h-4 min-w-4 place-items-center rounded-full px-1 align-[1px] text-[10px] font-bold text-white"
+                    style={{ background: color }}
+                    title={t("Pin {n} on the map", { n })}
+                  >
+                    {n}
+                  </span>
+                ),
+              )}
               {item.title}
             </p>
             {item.places && item.places.length > 0 && (
@@ -996,7 +1031,23 @@ function MiniWeather({ w }: { w?: DayWeather }) {
 const DAYMAP_KEY = "tms:guide-daymap";
 
 /** The day's stops on a map (collapsible; the choice is remembered on this phone). */
-function DayMap({ day, stay, lastNight, desktop = false }: { day: GuideDay; stay?: GuideStay; lastNight?: GuideStay; desktop?: boolean }) {
+function DayMap({
+  day,
+  stay,
+  lastNight,
+  desktop = false,
+  focus = null,
+  full = false,
+  onFull,
+}: {
+  day: GuideDay;
+  stay?: GuideStay;
+  lastNight?: GuideStay;
+  desktop?: boolean;
+  focus?: { n: number; at: number } | null;
+  full?: boolean;
+  onFull?: (open: boolean) => void;
+}) {
   const { t } = useT();
   const stops = useMemo(() => dayStops(day, stay, lastNight), [day, stay, lastNight]);
   const routes = useMemo(() => [{ color: dayColor(day.day), stops }], [day.day, stops]);
@@ -1009,6 +1060,15 @@ function DayMap({ day, stay, lastNight, desktop = false }: { day: GuideDay; stay
     } catch {}
   }, []);
   const places = stops.filter((s) => s.role === "stop").length;
+  const fullView =
+    full && !desktop ? (
+      <FullMap title={`${t("Day {n}", { n: day.day })} · ${day.title}`} onClose={() => onFull?.(false)}>
+        <TripMap routes={routes} fill expandable={false} focus={focus} className="min-h-0 flex-1" />
+        <div className="border-t border-line bg-surface px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1">
+          <MapLegend color={dayColor(day.day)} />
+        </div>
+      </FullMap>
+    ) : null;
   if (!hasDayMap(stops)) {
     const travel = day.items.some((i) => ["flight", "train", "bus", "car"].includes(i.kind));
     return (
@@ -1042,10 +1102,15 @@ function DayMap({ day, stay, lastNight, desktop = false }: { day: GuideDay; stay
       )}
       {open && (
         <>
-          <TripMap routes={routes} height={desktop ? 520 : 220} />
+          {desktop ? (
+            <TripMap routes={routes} height={520} focus={focus} />
+          ) : (
+            <TripMap routes={routes} height={140} preview onOpen={() => onFull?.(true)} />
+          )}
           {desktop && <MapLegend color={dayColor(day.day)} />}
         </>
       )}
+      {fullView}
     </div>
   );
 }
@@ -1097,7 +1162,7 @@ function WholeTripMap({ guide, fmt, today }: { guide: TripGuide; fmt: Fmt; today
               })}
             </div>
           </div>
-          <TripMap key={desktop ? "wide" : "narrow"} routes={routes} height={desktop ? 640 : 420} />
+          <TripMap key={desktop ? "wide" : "narrow"} routes={routes} height={desktop ? 640 : 420} cooperative={!desktop} />
           <MapLegend color={only ? dayColor(only) : "#334155"} />
           {all.some((r) => !hasDayMap(r.stops)) && (
             <p className="mt-1 px-1 text-[11px] text-ink-3">
@@ -1374,6 +1439,45 @@ function Options({ count, startOpen, children }: { count: number; startOpen: boo
         <ChevronDown className={cx("h-4 w-4 shrink-0 text-ink-3 transition", open && "rotate-180")} />
       </button>
       {open && <div className="divide-y divide-line border-t border-line px-2.5">{children}</div>}
+    </div>
+  );
+}
+
+/**
+ * Full-screen map sheet for phones. Opening it adds a history entry, so the back gesture
+ * closes it and leaves you where you were in the itinerary.
+ */
+function FullMap({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const { t } = useT();
+  const pushed = useRef(false);
+  useEffect(() => {
+    history.pushState({ tmsMap: true }, "");
+    pushed.current = true;
+    const onPop = () => {
+      pushed.current = false;
+      onClose();
+    };
+    window.addEventListener("popstate", onPop);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const close = () => {
+    if (pushed.current) history.back();
+    else onClose();
+  };
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col bg-surface" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="flex items-center gap-2 border-b border-line px-3 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
+        <p className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</p>
+        <button onClick={close} className="grid h-9 w-9 place-items-center rounded-full bg-stone-100" aria-label={t("Close")}>
+          <X className="h-5 w-5" />
+        </button>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col">{children}</div>
     </div>
   );
 }

@@ -55,6 +55,7 @@ export const ZH_HANT: Record<string, string> = {
   "Up next": "下一站",
   "First up": "第一站",
   "Show in itinerary": "在行程中顯示",
+  "Hotel details": "酒店資料",
   "Show the plan for": "顯示行程給",
   "Split \u201cEqually\u201d by": "「平均分攤」按",
   "Each traveller": "每位旅伴",

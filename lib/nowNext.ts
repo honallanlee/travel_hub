@@ -33,7 +33,12 @@ export interface NowNext {
   nextIn: number | null;
   /** current time in the trip's zone, "HH:MM" */
   clock: string;
+  /** tonight's hotel, shown alongside Now in the evening or once the day's last step is under way */
+  tonight?: { stay: GuideStay; dayNo: number } | null;
 }
+
+/** from this time (trip's zone) the card also shows tonight's hotel */
+export const EVENING = 17 * 60;
 
 const WORD_TIMES: [RegExp, number][] = [
   [/morning|早上|上午|朝/i, 9 * 60],
@@ -159,7 +164,12 @@ export function nowAndNext(guide: TripGuide, at: Date = new Date(), keep?: (item
     if (stay) now = { type: "stay", stay, date: prev.date, dayNo: prev.dayNo, why: prev.date === date ? "tonight" : "lastNight" };
     else if (!next) return { phase: "after", startsIn, now: null, next: null, nextIn: null, clock };
   }
-  return { phase: next || t <= prevEnd ? "during" : "after", startsIn, now, next, nextIn, clock };
+  let tonight: NowNext["tonight"] = null;
+  if (now.type === "item" && prev.date === date && prev.item.kind !== "hotel") {
+    const stay = stayOf(prevDay?.stay);
+    if (stay && (isLastOfDay || minutes >= EVENING)) tonight = { stay, dayNo: prev.dayNo };
+  }
+  return { phase: next || t <= prevEnd ? "during" : "after", startsIn, now, next, nextIn, clock, tonight };
 }
 
 /** Google Maps directions to an item or hotel (from the phone's location), when it has a place. */

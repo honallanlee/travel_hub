@@ -46,7 +46,13 @@ type Part = { text: string } | { inlineData: { data: string; mimeType: string } 
  * Ask Gemini for JSON matching `schema`. Tries the configured model, then fallbacks,
  * each with its own timeout. Throws the last Gemini error (pass it to geminiError).
  */
-export async function geminiJson<T = Record<string, unknown>>(parts: Part[], schema: object, budgetMs = TOTAL_BUDGET_MS): Promise<T> {
+export async function geminiJson<T = Record<string, unknown>>(
+  parts: Part[],
+  schema: object,
+  budgetMs = TOTAL_BUDGET_MS,
+  /** per-model timeout; give more for several images in one request */
+  attemptMs = ATTEMPT_TIMEOUT_MS,
+): Promise<T> {
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
   const models = [...new Set([process.env.GEMINI_MODEL, ...FALLBACK_MODELS].filter(Boolean) as string[])];
   const started = Date.now();
@@ -62,7 +68,7 @@ export async function geminiJson<T = Record<string, unknown>>(parts: Part[], sch
           responseMimeType: "application/json",
           responseSchema: schema,
           temperature: 0,
-          abortSignal: AbortSignal.timeout(Math.min(ATTEMPT_TIMEOUT_MS, remaining)),
+          abortSignal: AbortSignal.timeout(Math.min(attemptMs, remaining)),
         },
       });
       try {

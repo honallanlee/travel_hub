@@ -1,7 +1,7 @@
 "use client";
 import { AlertTriangle, Camera, ImageUp, Loader2, Plus, Receipt, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, ApiError, compressImage, prepareImage } from "@/lib/client";
+import { api, ApiError, MAX_RECEIPT_PARTS, prepareImage, prepareReceiptImage, receiptPartsForOcr, stitchReceipt } from "@/lib/client";
 import { computeLedger, currencyDecimals, formatMoney, round2, roundTo, shareWeights, splitByLineItems, splitByWeights, splitEquallyBy, toCents } from "@/lib/settlement";
 import { CATEGORIES, CURRENCIES, type OcrResult, type Split, type Transaction, type TripBundle, type TxType } from "@/lib/types";
 import { todayIn } from "@/lib/dates";
@@ -132,11 +132,16 @@ export default function TransactionModal({
   const [items, setItems] = useState<ItemDraft[]>(init.items);
   const [scanning, setScanning] = useState(false);
   const [scanMsg, setScanMsg] = useState<string | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
-  // Receipt photo: a new file waiting to be uploaded on save, or the one already linked.
-  const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  // Receipt photos waiting to be uploaded on save: one, or several parts of a long receipt
+  // (top to bottom), which are read together and saved as one tall picture. Or the one already linked.
+  const [parts, setParts] = useState<File[]>([]);
+  const receiptFile = parts[0] ?? null;
   const [receiptUrl, setReceiptUrl] = useState<string | null>(state.mode === "edit" ? state.tx.receipt_url : null);
-  const [scannedFile, setScannedFile] = useState<File | null>(null);
+  const [scannedParts, setScannedParts] = useState<File[] | null>(null);
+  const scannedAll = !!scannedParts && scannedParts.length === parts.length && scannedParts.every((f, i) => f === parts[i]);
+  const partUrls = useMemo(() => parts.map((f) => URL.createObjectURL(f)), [parts]);
+  useEffect(() => () => partUrls.forEach((u) => URL.revokeObjectURL(u)), [partUrls]);
+  const preview = partUrls[0] ?? null;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const scannedOnce = useRef(false);
@@ -177,19 +182,15 @@ export default function TransactionModal({
 
   // ---- receipt OCR ---------------------------------------------------------
   const scan = useCallback(
-    async (file: File) => {
+    async (files: File[]) => {
       setScanning(true);
       setScanMsg(null);
-      setScannedFile(file);
-      setReceiptFile(file);
-      setPreview((old) => {
-        if (old) URL.revokeObjectURL(old);
-        return URL.createObjectURL(file);
-      });
+      setScannedParts(files);
+      setParts(files);
       try {
-        const blob = await compressImage(file);
+        const blobs = await receiptPartsForOcr(files);
         const fd = new FormData();
-        fd.append("file", blob, "receipt.jpg");
+        blobs.forEach((b, i) => fd.append("file", b, `receipt-${i + 1}.jpg`));
         const res = await fetch("/api/ocr", { method: "POST", body: fd, credentials: "same-origin" });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new ApiError(data.error ?? "Scan failed", res.status);
@@ -207,7 +208,9 @@ export default function TransactionModal({
           setMode("items");
         }
         setScanMsg(
-          t("Read {n} items from the receipt — check the details.", { n: r.line_items.length }) +
+          (files.length > 1
+            ? t("Read {n} items from {parts} photos of the receipt — check the details.", { n: r.line_items.length, parts: files.length })
+            : t("Read {n} items from the receipt — check the details.", { n: r.line_items.length })) +
             (r.currency && r.currency !== base ? " " + t("Set the {from}→{to} rate.", { from: r.currency, to: base }) : ""),
         );
       } catch (e) {
@@ -222,29 +225,25 @@ export default function TransactionModal({
   useEffect(() => {
     if (state.mode === "new" && state.scanFile && !scannedOnce.current) {
       scannedOnce.current = true;
-      scan(state.scanFile);
+      scan([state.scanFile]);
     }
   }, [state, scan]);
-  useEffect(() => () => void (preview && URL.revokeObjectURL(preview)), [preview]);
-
-  /** Attach a receipt photo without reading it (it is uploaded when the entry is saved). */
-  const attachReceipt = (file: File) => {
-    setReceiptFile(file);
-    setScanMsg(null);
-    setPreview((old) => {
-      if (old) URL.revokeObjectURL(old);
-      return URL.createObjectURL(file);
-    });
+  /** Attach receipt photo(s) without reading them (uploaded when the entry is saved); replaces any before. */
+  const attachReceipt = (files: File[]) => {
+    setParts(files.slice(0, MAX_RECEIPT_PARTS));
+    setScanMsg(files.length > MAX_RECEIPT_PARTS ? t("Up to {n} photos per receipt.", { n: MAX_RECEIPT_PARTS }) : null);
   };
+  /** Add the next part of a long receipt (below the ones already taken). */
+  const addPart = (files: File[]) => {
+    setParts((p) => [...p, ...files].slice(0, MAX_RECEIPT_PARTS));
+    setScanMsg(parts.length + files.length > MAX_RECEIPT_PARTS ? t("Up to {n} photos per receipt.", { n: MAX_RECEIPT_PARTS }) : null);
+  };
+  const removePart = (i: number) => setParts((p) => p.filter((_, j) => j !== i));
   const removeReceipt = () => {
-    setReceiptFile(null);
+    setParts([]);
     setReceiptUrl(null);
-    setScannedFile(null);
+    setScannedParts(null);
     setScanMsg(null);
-    setPreview((old) => {
-      if (old) URL.revokeObjectURL(old);
-      return null;
-    });
   };
   const receiptShown = preview ?? (receiptUrl ? `${receiptUrl}?size=thumb` : null);
 
@@ -252,13 +251,16 @@ export default function TransactionModal({
   const withReceipt = async <R,>(send: (url: string | null) => Promise<R>): Promise<R> => {
     let uploaded: string | null = null;
     if (receiptFile && !isTransfer) {
-      const full = await prepareImage(receiptFile, 1800, 0.85);
-      const thumb = await prepareImage(receiptFile, 480, 0.75);
+      // several parts are joined top to bottom into one tall picture
+      const source = parts.length > 1 ? await stitchReceipt(parts) : receiptFile;
+      const fullBlob = await prepareReceiptImage(source);
+      const dims = await createImageBitmap(fullBlob).then((b) => ({ width: b.width, height: b.height })).catch(() => ({ width: 0, height: 0 }));
+      const thumb = await prepareImage(parts[0], 480, 0.75);
       const fd = new FormData();
-      fd.append("file", full.blob, "receipt.jpg");
+      fd.append("file", fullBlob, "receipt.jpg");
       fd.append("thumb", thumb.blob, "thumb.jpg");
-      fd.append("width", String(full.width));
-      fd.append("height", String(full.height));
+      fd.append("width", String(dims.width));
+      fd.append("height", String(dims.height));
       fd.append("trip_id", bundle.trip.id);
       fd.append("kind", "receipt");
       fd.append("caption", title.trim().slice(0, 200));
@@ -527,10 +529,34 @@ export default function TransactionModal({
                   {scanning ? t("Reading receipt…") : receiptShown ? t("Receipt attached") : t("Receipt (optional)")}
                 </p>
                 <p className="text-xs text-ink-3">
-                  {receiptShown ? t("Saved with this entry. Tap the picture to see it.") : t("Take a photo or upload one; it's kept with the entry.")}
+                  {parts.length > 1
+                    ? t("{n} photos, top to bottom. Saved as one picture.", { n: parts.length })
+                    : receiptShown
+                      ? t("Saved with this entry. Tap the picture to see it.")
+                      : t("Take a photo or upload one; it's kept with the entry.")}
                 </p>
               </div>
             </div>
+            {parts.length > 1 && (
+              <div className="-mx-1 mt-2 flex gap-2 overflow-x-auto px-1 pb-1">
+                {partUrls.map((u, i) => (
+                  <div key={u} className="relative shrink-0">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={u} alt={t("Part {n}", { n: i + 1 })} className="h-16 w-12 rounded-md object-cover object-top ring-1 ring-line" />
+                    <span className="absolute bottom-0.5 left-0.5 rounded bg-black/60 px-1 text-[10px] font-bold text-white">{i + 1}</span>
+                    <button
+                      type="button"
+                      disabled={scanning}
+                      onClick={() => removePart(i)}
+                      className="absolute -right-1.5 -top-1.5 grid h-5 w-5 place-items-center rounded-full bg-surface text-ink-2 shadow ring-1 ring-line"
+                      aria-label={t("Remove part {n}", { n: i + 1 })}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="mt-2.5 grid grid-cols-2 gap-2">
               <label className={cx("flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-teal-50 py-2 text-xs font-semibold text-brand", scanning && "pointer-events-none opacity-50")}>
                 <Camera className="h-4 w-4" /> {receiptShown ? t("Retake") : t("Take photo")}
@@ -542,7 +568,7 @@ export default function TransactionModal({
                   onChange={(e) => {
                     const f = e.target.files?.[0];
                     e.target.value = "";
-                    if (f) attachReceipt(f);
+                    if (f) attachReceipt([f]);
                   }}
                 />
               </label>
@@ -551,22 +577,44 @@ export default function TransactionModal({
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp,image/heic,image/*"
+                  multiple
                   className="sr-only"
                   onChange={(e) => {
-                    const f = e.target.files?.[0];
+                    const fs = [...(e.target.files ?? [])];
                     e.target.value = "";
-                    if (f) attachReceipt(f);
+                    if (fs.length) attachReceipt(fs);
                   }}
                 />
               </label>
-              {receiptFile && receiptFile !== scannedFile && (
+              {receiptFile && parts.length < MAX_RECEIPT_PARTS && (
+                <label
+                  className={cx(
+                    "col-span-2 flex cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold text-brand border border-dashed border-teal-300",
+                    scanning && "pointer-events-none opacity-50",
+                  )}
+                >
+                  <Plus className="h-4 w-4" /> {t("Long receipt? Add the next part")}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="sr-only"
+                    onChange={(e) => {
+                      const fs = [...(e.target.files ?? [])];
+                      e.target.value = "";
+                      if (fs.length) addPart(fs);
+                    }}
+                  />
+                </label>
+              )}
+              {receiptFile && !scannedAll && (
                 <button
                   type="button"
                   disabled={scanning}
-                  onClick={() => scan(receiptFile)}
+                  onClick={() => scan(parts)}
                   className="flex items-center justify-center gap-1.5 rounded-xl bg-violet-50 py-2 text-xs font-semibold text-violet-800 disabled:opacity-50"
                 >
-                  {scanning ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} {t("Fill in from receipt")}
+                  {scanning ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} {parts.length > 1 ? t("Read all {n} parts", { n: parts.length }) : t("Fill in from receipt")}
                 </button>
               )}
               {receiptShown && (
@@ -576,7 +624,7 @@ export default function TransactionModal({
                   onClick={removeReceipt}
                   className={cx(
                     "flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold text-neg ring-1 ring-red-200 disabled:opacity-50",
-                    !(receiptFile && receiptFile !== scannedFile) && "col-span-2",
+                    !(receiptFile && !scannedAll) && "col-span-2",
                   )}
                 >
                   <Trash2 className="h-4 w-4" /> {t("Remove receipt")}

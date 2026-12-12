@@ -44,26 +44,53 @@ Hong Kong, e.g. 牛舌定食). Translate meaning, not sound; keep brand names; i
 language, repeat it.
 If a field is unreadable, use an empty string or 0.`;
 
-async function readImage(req: Request): Promise<{ data: string; mimeType: string }> {
+/** Most photos of one receipt read together (a long receipt photographed in parts). */
+const MAX_PARTS = 6;
+/** Vercel's request limit is 4.5 MB; the app shrinks parts to fit, so this is a safety net. */
+const MAX_TOTAL_BYTES = 4_400_000;
+
+type Image = { data: string; mimeType: string };
+const fail = (message: string, status: number) => Object.assign(new Error(message), { status });
+
+/** One or more receipt photos: multipart "file" fields (in order), or JSON { image } / { images: [] }. */
+async function readImages(req: Request): Promise<Image[]> {
   const ct = req.headers.get("content-type") ?? "";
   if (ct.includes("multipart/form-data")) {
     const form = await req.formData();
-    const file = form.get("file") ?? form.get("image");
-    if (!(file instanceof File)) throw Object.assign(new Error("Attach an image as 'file'"), { status: 400 });
-    if (!ALLOWED.includes(file.type)) throw Object.assign(new Error("Use a JPEG, PNG or WebP image"), { status: 415 });
-    if (file.size > MAX_BYTES) throw Object.assign(new Error("Image is larger than 8 MB"), { status: 413 });
-    return { data: Buffer.from(await file.arrayBuffer()).toString("base64"), mimeType: file.type };
+    const files = [...form.getAll("file"), ...form.getAll("image")].filter((f): f is File => f instanceof File);
+    if (!files.length) throw fail("Attach an image as 'file'", 400);
+    if (files.length > MAX_PARTS) throw fail(`Send at most ${MAX_PARTS} photos of one receipt`, 400);
+    let total = 0;
+    const out: Image[] = [];
+    for (const file of files) {
+      if (!ALLOWED.includes(file.type)) throw fail("Use a JPEG, PNG or WebP image", 415);
+      if (file.size > MAX_BYTES) throw fail("Image is larger than 8 MB", 413);
+      total += file.size;
+      out.push({ data: Buffer.from(await file.arrayBuffer()).toString("base64"), mimeType: file.type });
+    }
+    if (total > MAX_TOTAL_BYTES) throw fail("These photos are too large to read together — try fewer parts", 413);
+    return out;
   }
-  const body = (await req.json().catch(() => null)) as { image?: string; mimeType?: string } | null;
-  let data = body?.image ?? "";
-  let mimeType = body?.mimeType ?? "";
-  const m = /^data:([^;]+);base64,(.*)$/.exec(data);
-  if (m) [mimeType, data] = [m[1], m[2]];
-  if (!data) throw Object.assign(new Error("Provide multipart 'file' or JSON { image: base64 }"), { status: 400 });
-  if (!ALLOWED.includes(mimeType)) throw Object.assign(new Error("Use a JPEG, PNG or WebP image"), { status: 415 });
-  if (data.length * 0.75 > MAX_BYTES) throw Object.assign(new Error("Image is larger than 8 MB"), { status: 413 });
-  return { data, mimeType };
+  const body = (await req.json().catch(() => null)) as { image?: string; images?: string[]; mimeType?: string } | null;
+  const raw = body?.images?.length ? body.images : body?.image ? [body.image] : [];
+  if (!raw.length) throw fail("Provide multipart 'file' or JSON { image: base64 }", 400);
+  if (raw.length > MAX_PARTS) throw fail(`Send at most ${MAX_PARTS} photos of one receipt`, 400);
+  return raw.map((x) => {
+    let data = String(x ?? "");
+    let mimeType = body?.mimeType ?? "";
+    const m = /^data:([^;]+);base64,(.*)$/.exec(data);
+    if (m) [mimeType, data] = [m[1], m[2]];
+    if (!data) throw fail("Empty image", 400);
+    if (!ALLOWED.includes(mimeType)) throw fail("Use a JPEG, PNG or WebP image", 415);
+    if (data.length * 0.75 > MAX_BYTES) throw fail("Image is larger than 8 MB", 413);
+    return { data, mimeType };
+  });
 }
+
+const PARTS_PROMPT = (n: number) => `The ${n} images are consecutive photos of ONE long receipt, in order from top to bottom.
+Read them as a single receipt. Neighbouring photos may overlap: when the same printed line appears at the
+bottom of one photo and the top of the next, count it only once. Take the merchant and date from wherever
+they appear (usually the first photo) and the grand total from the end of the receipt (usually the last photo).`;
 
 function normalise(raw: Record<string, unknown>): OcrResult {
   const num = (x: unknown) => {
@@ -88,16 +115,23 @@ function normalise(raw: Record<string, unknown>): OcrResult {
         amount: num(it?.amount),
       }))
       .filter((it) => it.description || it.amount)
-      .slice(0, 100),
+      .slice(0, 250),
   };
 }
 
 export const POST = treasurerRoute(async (req: Request) => {
   if (!geminiConfigured()) return errorJson("Receipt scanning isn't configured (GEMINI_API_KEY missing)", 501);
-  const image = await readImage(req);
+  const images = await readImages(req);
+  const multi = images.length > 1;
   let parsed: Record<string, unknown>;
   try {
-    parsed = await geminiJson([{ inlineData: image }, { text: PROMPT }], schema);
+    parsed = await geminiJson(
+      [...images.map((inlineData) => ({ inlineData })), { text: multi ? `${PARTS_PROMPT(images.length)}\n\n${PROMPT}` : PROMPT }],
+      schema,
+      undefined,
+      // several photos take longer to read; still leaves room for one fallback within the 60 s limit
+      multi ? 32_000 : undefined,
+    );
   } catch (e) {
     if ((e as { status?: number }).status === 422) return errorJson("Couldn't read that receipt — try a clearer photo", 422);
     return geminiError(e);

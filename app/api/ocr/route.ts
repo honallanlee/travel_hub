@@ -42,6 +42,11 @@ If the currency symbol is ambiguous, infer it from the country/language of the r
 For each item also give "en" (a short, natural English name) and "zh" (Traditional Chinese as used in
 Hong Kong, e.g. 牛舌定食). Translate meaning, not sound; keep brand names; if the item is already in that
 language, repeat it.
+Several slips from one table order: some restaurants (often in Japan) print a new slip each time more is
+ordered (marked e.g. 追加 / add-on), and each slip's 小計 / 合計 is the RUNNING total of the whole order so far,
+not just that slip. When a photo shows such slips (same order or slip number, increasing totals), do NOT add
+their totals together: the grand total is the latest (largest) running total, and the line items are each
+slip's own items, listed once.
 If a field is unreadable, use an empty string or 0.`;
 
 /** Most photos of one receipt read together (a long receipt photographed in parts). */
